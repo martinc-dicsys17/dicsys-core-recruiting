@@ -3,7 +3,10 @@
 Primera implementacion de la nueva arquitectura frontend. Convive con el frontend actual
 (Flask + Jinja + HTMX/Alpine), que no se modifica: cada pantalla nueva vive bajo `/v2/...`.
 
-Pantallas: **Blacklist** (`/v2/recruiting/blacklist`), solo de consulta y con datos ficticios.
+Pantallas: **Blacklist** (`/v2/recruiting/blacklist`), con datos reales: lista los candidatos con `is_blacklist` por el proxy
+`/api/v1` (`GET /recruiting/blacklist`, todas las paginas; busqueda, filtro por motivo y paginacion en el navegador) y
+«Reactivar persona» los quita (`DELETE /recruiting/candidatos/<id>/blacklist`). Pruebas de sus reglas:
+`node --test tests/blacklist_reglas.test.mjs`.
 **Nuevo Candidato** (`/v2/recruiting/candidatos/nuevo`), con datos reales: `/recruiting/candidatos/nuevo` (Flask) redirige
 ahi conservando `busqueda_id` y `volver`. Usa el proxy `/api/v1` y, para adjuntar el CV, la ruta multipart de Flask
 `/recruiting/candidatos/<id>/cv`. Pruebas de sus reglas: `node --test tests/candidato_nuevo_validacion.test.mjs`.
@@ -20,7 +23,11 @@ Pruebas de sus reglas: `node --test tests/candidatos_listado.test.mjs`.
 Flask de siempre (`PUT /recruiting/candidatos/<id>`) y reemplaza el CV con la ruta multipart
 `/recruiting/candidatos/<id>/cv`. Guardar y Cancelar vuelven a la ficha. Pruebas de sus reglas:
 `node --test tests/candidato_editar_formulario.test.mjs`.
-«Agregar a Blacklist» solo confirma y avisa que todavia no esta disponible, como antes.
+«Agregar a Blacklist» pide un motivo del catalogo (`GET /recruiting/blacklist/motivos`) y confirma
+(`POST /recruiting/candidatos/<id>/blacklist`); al guardar vuelve a la grilla de Candidatos (la de `?volver=` o la
+pagina anterior, con sus filtros y pagina; si no, la general) con `?aviso=blacklist`, que la grilla muestra y limpia.
+Un candidato bloqueado muestra «En Blacklist», el motivo y la fecha, y «Quitar de Blacklist» (con confirmacion).
+E2E: `e2e/specs/04-ficha-candidato.spec.ts` y `e2e/specs/16-blacklist.spec.ts`.
 **Pipeline** (`/v2/recruiting/gestion-busquedas`, vista global o seleccion individual, y
 `/v2/recruiting/oportunidades/<id>/pipeline`, el Pipeline de una busqueda), con datos reales: las URLs de Flask de
 siempre redirigen ahi conservando `vista`, `alcance_candidatos`, `etapas` y `columna`. Consulta por el proxy `/api/v1`;
@@ -75,7 +82,6 @@ src/
     api/           contrato de datos (repository) y su implementacion
     composables/   consultas TanStack Query
     components/    componentes de la pantalla
-    demo/          datos ficticios, separados de cualquier dato real
   router/          rutas de la SPA (base /v2/)
   styles/main.css  tokens de diseno (mismos colores y tipografia que core/base.html)
 ```
@@ -88,8 +94,6 @@ src/
 
 ## Pendiente de definir
 
-- Datos reales de Blacklist: hoy `api/blacklist.repository.ts` devuelve `demo/blacklist.demo-data.ts`.
-  Cuando exista el endpoint se agrega la implementacion HTTP (proxy `/api/v1` de Flask) sin tocar los componentes.
 - Despliegue: `frontend/static/vue/` debe existir en el servidor (versionar el compilado o compilar en la imagen Docker).
 - Permisos: hoy la pantalla solo exige sesion iniciada.
 

@@ -153,7 +153,8 @@ test.describe('eliminar candidato', () => {
 
   test('el total de la grilla baja en uno respecto de la base', async ({ page }) => {
     await abrirGrilla(page)
-    const [fila] = sql('select count(*) from recruiting_candidatos where activo and deleted_at is null')
+    // La grilla no muestra a los candidatos en Blacklist
+    const [fila] = sql('select count(*) from recruiting_candidatos where activo and deleted_at is null and not is_blacklist')
     await expect(page.getByTestId('indicador-registros')).toContainText(`de ${fila![0]} candidatos`)
   })
 })

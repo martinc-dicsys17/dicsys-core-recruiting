@@ -11,18 +11,24 @@ import {
   Loader2,
   ShieldBan,
   User,
+  UserCheck,
 } from '@lucide/vue'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 
+import { useMotivosBlacklist } from '../blacklist/composables/useMotivosBlacklist'
 import { destinoVolver } from '../candidato-nuevo/validacion'
 import { urlCv } from '../candidatos/api/candidatos.repository'
+import { useBlacklistCandidato } from './composables/useBlacklistCandidato'
 import { useCandidatoDetalle } from './composables/useCandidatoDetalle'
 import {
   claseEstado,
+  destinoGrillaTrasBloqueo,
   DISPONIBILIDADES,
+  formatoFechaBlacklist,
   formatoSalarioLectura,
   MODALIDADES,
+  motivoBlacklistValido,
   mostrarUbicacionRegistrada,
   nombreCv,
   SENIORITY,
@@ -31,6 +37,7 @@ import {
 } from './presentacion'
 
 const ruta = useRoute()
+const router = useRouter()
 const id = computed(() => String(ruta.params.id))
 const { candidato, provincias, ciudades, perfilesPuesto, provinciaId, ciudadId, listo } = useCandidatoDetalle(id)
 
@@ -65,8 +72,22 @@ const segunCatalogo = computed(() =>
 const perfilesError = computed(() => perfilesPuesto.isError.value)
 const perfilesVacio = computed(() => perfilesPuesto.isSuccess.value && !perfilesPuesto.data.value?.length)
 
-// ---- Agregar a Blacklist: hoy solo confirma y avisa que todavía no está disponible (igual que antes) ----
+// ---- Blacklist: ingreso con motivo del catálogo y salida (reactivación), ambos con confirmación ----
+const enBlacklist = computed(() => Boolean(datos.value?.is_blacklist))
+const fechaBlacklist = computed(() => formatoFechaBlacklist(datos.value?.blacklist_date))
+const { agregar, quitar } = useBlacklistCandidato(id)
+
 const confirmarBlacklist = ref(false)
+const confirmarQuitar = ref(false)
+const motivoId = ref<number | null>(null)
+const errorModal = ref('')
+// Los motivos se piden al abrir el modal por primera vez (y quedan en caché).
+const pedirMotivos = ref(false)
+const { motivos } = useMotivosBlacklist(pedirMotivos)
+const puedeConfirmar = computed(
+  () => motivoBlacklistValido(motivoId.value, motivos.data.value) && !agregar.isPending.value,
+)
+
 const toast = ref({ visible: false, tipo: 'success' as 'success' | 'error', mensaje: '' })
 let temporizador: ReturnType<typeof setTimeout> | null = null
 
@@ -75,10 +96,27 @@ function mostrarToast(tipo: 'success' | 'error', mensaje: string): void {
   if (temporizador) clearTimeout(temporizador)
   temporizador = setTimeout(() => (toast.value.visible = false), 3500)
 }
+
+function abrirAgregar(): void {
+  motivoId.value = null
+  errorModal.value = ''
+  pedirMotivos.value = true
+  confirmarBlacklist.value = true
+}
+function abrirQuitar(): void {
+  errorModal.value = ''
+  confirmarQuitar.value = true
+}
+// Mientras se envía, el modal no se cierra (evita dejar la operación a medias a la vista).
+function cerrarModales(): void {
+  if (agregar.isPending.value || quitar.isPending.value) return
+  confirmarBlacklist.value = false
+  confirmarQuitar.value = false
+}
 // Escape cierra el modal estando donde esté el foco (en la pantalla anterior: @keydown.escape.window de Alpine; en Vue
 // ese modificador no existe, así que se escucha el teclado de la ventana).
 function alTeclear(evento: KeyboardEvent): void {
-  if (evento.key === 'Escape') confirmarBlacklist.value = false
+  if (evento.key === 'Escape') cerrarModales()
 }
 onMounted(() => window.addEventListener('keydown', alTeclear))
 onBeforeUnmount(() => {
@@ -86,9 +124,40 @@ onBeforeUnmount(() => {
   if (temporizador) clearTimeout(temporizador)
 })
 
-function agregarABlacklist(): void {
-  confirmarBlacklist.value = false
-  mostrarToast('error', 'El alta a Blacklist todavía no está disponible.')
+// Evita el doble envío aunque se haga doble clic antes de que la mutación pase a «pendiente» (eso no es sincrónico).
+let enviando = false
+
+function confirmarAgregar(): void {
+  if (enviando || !puedeConfirmar.value || motivoId.value === null) return
+  enviando = true
+  errorModal.value = ''
+  agregar.mutate(motivoId.value, {
+    // Vuelve a la grilla de Candidatos (con sus filtros y página si se vino de ahí), que muestra el aviso de éxito
+    onSuccess: () => {
+      confirmarBlacklist.value = false
+      void router.replace(destinoGrillaTrasBloqueo(ruta.query.volver, document.referrer, window.location.origin))
+    },
+    onError: (error) => {
+      errorModal.value = error instanceof Error ? error.message : 'No se pudo agregar el candidato a la Blacklist.'
+    },
+    onSettled: () => (enviando = false),
+  })
+}
+
+function confirmarQuitarDeBlacklist(): void {
+  if (enviando || quitar.isPending.value) return
+  enviando = true
+  errorModal.value = ''
+  quitar.mutate(undefined, {
+    onSuccess: () => {
+      confirmarQuitar.value = false
+      mostrarToast('success', 'El candidato se quitó de la Blacklist.')
+    },
+    onError: (error) => {
+      errorModal.value = error instanceof Error ? error.message : 'No se pudo quitar el candidato de la Blacklist.'
+    },
+    onSettled: () => (enviando = false),
+  })
 }
 
 const CAMPO =
@@ -101,11 +170,11 @@ const CONTENEDOR_CHIPS = 'flex flex-wrap gap-1.5 p-2 bg-dark-50 border border-da
 
 <template>
   <div class="w-full max-w-none animate-fade-in">
-    <!-- Modal de confirmación: agregar a Blacklist -->
+    <!-- Modal de confirmación: agregar a Blacklist (motivo obligatorio del catálogo) -->
     <div
       v-if="confirmarBlacklist"
       class="fixed inset-0 z-50 flex items-center justify-center bg-dark-900/50 p-4"
-      @click.self="confirmarBlacklist = false"
+      @click.self="cerrarModales"
     >
       <div
         role="dialog"
@@ -118,29 +187,115 @@ const CONTENEDOR_CHIPS = 'flex flex-wrap gap-1.5 p-2 bg-dark-50 border border-da
             <ShieldBan class="h-5 w-5 text-white" />
           </span>
           <div>
-            <h2 id="titulo-modal-blacklist" class="text-lg font-bold text-dark-900">¿Agregar a Blacklist?</h2>
+            <h2 id="titulo-modal-blacklist" class="text-lg font-bold text-dark-900">Agregar candidato a Blacklist</h2>
             <p class="mt-1 text-sm text-dark-600">
-              ¿Estás seguro de mandar a
-              <strong>{{ nombreCompleto }}</strong>
-              a la Blacklist?
+              ¿Está seguro de que desea incorporar este candidato a la Blacklist?
             </p>
+            <p class="mt-1 text-sm font-semibold text-dark-800">{{ nombreCompleto }}</p>
           </div>
         </div>
+
+        <div class="mt-5">
+          <label for="motivo-blacklist" :class="ETIQUETA">Seleccione un motivo *</label>
+          <div v-if="motivos.isPending.value" class="flex items-center gap-2 py-2.5 text-sm text-dark-500" role="status">
+            <Loader2 class="h-4 w-4 animate-spin" /><span>Cargando motivos...</span>
+          </div>
+          <div v-else-if="motivos.isError.value" class="flex items-center gap-2 text-sm text-red-700" role="alert">
+            <AlertCircle class="h-4 w-4 shrink-0" />
+            <span class="flex-1">No se pudieron cargar los motivos.</span>
+            <button type="button" class="cursor-pointer font-semibold underline" @click="motivos.refetch()">
+              Reintentar
+            </button>
+          </div>
+          <select
+            v-else
+            id="motivo-blacklist"
+            v-model="motivoId"
+            data-testid="motivo-blacklist"
+            :disabled="agregar.isPending.value"
+            class="w-full cursor-pointer rounded-xl border border-dark-200 bg-white px-3.5 py-2.5 text-sm text-dark-800 transition-colors focus:border-primary-500 focus:outline-none"
+          >
+            <option :value="null" disabled>Seleccione un motivo</option>
+            <option v-for="m in motivos.data.value ?? []" :key="m.id" :value="m.id">{{ m.motivo }}</option>
+          </select>
+        </div>
+
+        <p v-if="errorModal" class="mt-4 flex items-start gap-2 text-sm text-red-700" role="alert">
+          <AlertCircle class="mt-0.5 h-4 w-4 shrink-0" /><span>{{ errorModal }}</span>
+        </p>
+
         <div class="mt-6 flex justify-end gap-2">
           <button
             type="button"
-            class="cursor-pointer rounded-xl border border-dark-200 bg-white px-4 py-2.5 text-sm font-semibold text-dark-700 hover:bg-dark-50"
-            @click="confirmarBlacklist = false"
+            :disabled="agregar.isPending.value"
+            class="cursor-pointer rounded-xl border border-dark-200 bg-white px-4 py-2.5 text-sm font-semibold text-dark-700 hover:bg-dark-50 disabled:cursor-not-allowed disabled:opacity-50"
+            @click="cerrarModales"
           >
             Cancelar
           </button>
           <button
             type="button"
             data-testid="confirmar-blacklist"
-            class="cursor-pointer rounded-xl bg-[#a3162b] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#7f1526]"
-            @click="agregarABlacklist"
+            :disabled="!puedeConfirmar"
+            class="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-[#a3162b] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#7f1526] disabled:cursor-not-allowed disabled:opacity-50"
+            @click="confirmarAgregar"
           >
-            Sí, agregar
+            <Loader2 v-if="agregar.isPending.value" class="h-4 w-4 animate-spin" />
+            <span>Confirmar</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Modal de confirmación: quitar de Blacklist (reactivar) -->
+    <div
+      v-if="confirmarQuitar"
+      class="fixed inset-0 z-50 flex items-center justify-center bg-dark-900/50 p-4"
+      @click.self="cerrarModales"
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="titulo-modal-quitar-blacklist"
+        class="w-full max-w-md rounded-2xl border border-dark-200 bg-white p-6 shadow-xl"
+      >
+        <div class="flex items-start gap-3">
+          <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-600">
+            <UserCheck class="h-5 w-5 text-white" />
+          </span>
+          <div>
+            <h2 id="titulo-modal-quitar-blacklist" class="text-lg font-bold text-dark-900">
+              Quitar candidato de Blacklist
+            </h2>
+            <p class="mt-1 text-sm text-dark-600">
+              ¿Está seguro de que desea quitar este candidato de la Blacklist?
+            </p>
+            <p class="mt-1 text-sm font-semibold text-dark-800">{{ nombreCompleto }}</p>
+          </div>
+        </div>
+
+        <p v-if="errorModal" class="mt-4 flex items-start gap-2 text-sm text-red-700" role="alert">
+          <AlertCircle class="mt-0.5 h-4 w-4 shrink-0" /><span>{{ errorModal }}</span>
+        </p>
+
+        <div class="mt-6 flex justify-end gap-2">
+          <button
+            type="button"
+            :disabled="quitar.isPending.value"
+            class="cursor-pointer rounded-xl border border-dark-200 bg-white px-4 py-2.5 text-sm font-semibold text-dark-700 hover:bg-dark-50 disabled:cursor-not-allowed disabled:opacity-50"
+            @click="cerrarModales"
+          >
+            Cancelar
+          </button>
+          <button
+            type="button"
+            data-testid="confirmar-quitar-blacklist"
+            :disabled="quitar.isPending.value"
+            class="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
+            @click="confirmarQuitarDeBlacklist"
+          >
+            <Loader2 v-if="quitar.isPending.value" class="h-4 w-4 animate-spin" />
+            <span>Confirmar</span>
           </button>
         </div>
       </div>
@@ -185,16 +340,38 @@ const CONTENEDOR_CHIPS = 'flex flex-wrap gap-1.5 p-2 bg-dark-50 border border-da
             <span class="rounded-lg px-2.5 py-0.5 text-xs font-semibold" :class="claseEstado(datos.estado)">
               {{ datos.estado }}
             </span>
+            <span
+              v-if="enBlacklist"
+              data-testid="indicador-blacklist"
+              class="inline-flex items-center gap-1 rounded-lg bg-[#a3162b] px-2.5 py-0.5 text-xs font-semibold text-white"
+            >
+              <ShieldBan class="h-3.5 w-3.5" />En Blacklist
+            </span>
           </div>
           <p class="text-sm text-dark-500">{{ datos.headline || 'Ficha del Candidato' }}</p>
+          <p v-if="enBlacklist" data-testid="detalle-blacklist" class="mt-1 text-sm text-[#a3162b]">
+            Motivo: <strong>{{ datos.motivo_blacklist || 'Sin motivo' }}</strong>
+            <template v-if="fechaBlacklist"> · Desde el {{ fechaBlacklist }}</template>
+          </p>
         </div>
 
         <div class="flex items-center gap-2">
           <button
+            v-if="enBlacklist"
+            type="button"
+            id="btn-quitar-blacklist"
+            class="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white shadow-soft transition-colors hover:bg-emerald-700"
+            @click="abrirQuitar"
+          >
+            <UserCheck class="h-4 w-4 text-white" />
+            <span>Quitar de Blacklist</span>
+          </button>
+          <button
+            v-else
             type="button"
             id="btn-agregar-blacklist"
             class="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-[#a3162b] px-4 py-2.5 text-sm font-semibold text-white shadow-soft transition-colors hover:bg-[#7f1526]"
-            @click="confirmarBlacklist = true"
+            @click="abrirAgregar"
           >
             <ShieldBan class="h-4 w-4 text-white" />
             <span>Agregar a Blacklist</span>

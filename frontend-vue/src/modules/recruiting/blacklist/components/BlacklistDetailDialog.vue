@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { CalendarDays, ClipboardList, FileText, IdCard, Mail, Phone, ShieldBan, TriangleAlert, UserCheck, UserRound } from '@lucide/vue'
+import { CalendarDays, ClipboardList, IdCard, Mail, Phone, ShieldBan, TriangleAlert, UserCheck } from '@lucide/vue'
 import Button from 'primevue/button'
 import Dialog from 'primevue/dialog'
 import Tag from 'primevue/tag'
@@ -95,7 +95,7 @@ const VALOR = 'mt-0.5 text-sm font-semibold text-dark-900'
     </template>
 
     <div v-if="mostrada" class="grid grid-cols-[minmax(0,3fr)_minmax(0,2fr)] items-start gap-4">
-      <!-- Columna izquierda: motivo y observacion -->
+      <!-- Columna izquierda: motivo -->
       <div class="space-y-4">
       <!-- Tarjeta destacada: Motivo de incorporación (elemento visual principal del modal) -->
       <section
@@ -117,19 +117,6 @@ const VALOR = 'mt-0.5 text-sm font-semibold text-dark-900'
             {{ mostrada.motivo }}
           </p>
         </div>
-      </section>
-
-      <!-- Sección independiente: OBSERVACIÓN (detalle extenso registrado por el reclutador) -->
-      <section
-        class="rounded-xl border border-dark-200/80 bg-slate-50/60 p-5 shadow-xs"
-      >
-        <h3 class="flex items-center gap-2 text-[11px] font-bold tracking-[0.08em] text-dark-500 uppercase">
-          <FileText class="h-4 w-4 text-bordo-600" />
-          <span>Observación</span>
-        </h3>
-        <p class="mt-3 text-sm sm:text-[15px] leading-relaxed text-dark-800 font-normal whitespace-pre-line break-words">
-          {{ mostrada.observacion || 'Sin observación registrada.' }}
-        </p>
       </section>
 
       </div>
@@ -166,14 +153,10 @@ const VALOR = 'mt-0.5 text-sm font-semibold text-dark-900'
 
       <section :class="GRUPO">
         <h3 :class="TITULO_GRUPO"><CalendarDays class="h-4 w-4 text-bordo-600" />Registro</h3>
-        <dl class="mt-3 grid grid-cols-[1.7fr_1fr] gap-3">
+        <dl class="mt-3">
           <div>
             <dt :class="ETIQUETA">Fecha de incorporación a Blacklist</dt>
             <dd :class="VALOR">{{ formatearFecha(mostrada.fechaAlta, 'long') }}</dd>
-          </div>
-          <div>
-            <dt :class="[ETIQUETA, 'flex items-center gap-1']"><UserRound class="h-3 w-3" />Registrado por</dt>
-            <dd :class="VALOR">{{ mostrada.registradoPor }}</dd>
           </div>
         </dl>
       </section>

@@ -295,3 +295,24 @@ def test_solo_cuenta_la_empresa_activa(client, admin, empresa, data_factory, dat
     datos.postulacion(ajena, externo, etapa="Candidato")
 
     assert client.get(URL, headers=auth_headers(admin, empresa)).json()["resumen"]["postulaciones"] == 0
+
+
+def test_un_candidato_en_blacklist_no_figura_como_estancado_pero_conserva_su_historial(
+    client, admin, empresa, db_session, datos, externo
+):
+    """Estancado es un indicador operativo: un bloqueado no es una postulación abierta. Lo histórico (postulaciones)
+    no cambia, y al reactivarlo vuelve a contar como estancado."""
+    busqueda = datos.busqueda(externo)
+    candidato = datos.postulacion(busqueda, externo, etapa="Candidato", cambio=utc_now() - timedelta(days=30))
+
+    def indicadores():
+        cuerpo = client.get(URL, headers=auth_headers(admin, empresa)).json()
+        return cuerpo["resumen"]["postulaciones"], cuerpo["resumen"]["estancados"], len(cuerpo["tiempos"]["estancados"])
+
+    assert indicadores() == (1, 1, 1)
+    candidato.is_blacklist = True
+    db_session.flush()
+    assert indicadores() == (1, 0, 0)
+    candidato.is_blacklist = False
+    db_session.flush()
+    assert indicadores() == (1, 1, 1)

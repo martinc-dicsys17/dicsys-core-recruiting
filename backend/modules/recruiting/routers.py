@@ -55,6 +55,9 @@ from backend.modules.recruiting.schemas import (
     AsignarExternoRequest,
     AltaEnBusquedaResponse,
     AsignarReclutadorRequest,
+    BlacklistAgregarRequest,
+    BlacklistItem,
+    BlacklistPagina,
     BusquedaElegible,
     CambiarEtapaRequest,
     CambiarEtapaResponse,
@@ -129,6 +132,7 @@ from backend.modules.recruiting.schemas import (
 )
 from backend.modules.recruiting.services import (
     MENSAJE_ERROR_INTERNO,
+    BlacklistService,
     CandidatosDeBusquedaService,
     CandidatoService,
     CatalogoCandidatosService,
@@ -1078,10 +1082,11 @@ async def listar_pipeline_candidatos(
     empresa_id: uuid.UUID = Depends(get_empresa_activa),
     current_user: Usuario = Depends(get_current_user),
 ):
-    """Candidatos del pipeline de la búsqueda, con su etapa y estado (anónimos los que un EXTERNOS no presentó)."""
+    """Candidatos del pipeline de la búsqueda, con su etapa y estado (anónimos los que un EXTERNOS no presentó), sin
+    los que están en Blacklist."""
     PipelineService.normalizar_alcance(alcance_candidatos)
     filas = CandidatosDeBusquedaService.listar(
-        db, empresa_id, oportunidad_id, current_user, etapa=etapa, alcance=alcance_candidatos
+        db, empresa_id, oportunidad_id, current_user, etapa=etapa, alcance=alcance_candidatos, sin_blacklist=True
     )
     return [CandidatoEnBusqueda(**fila) for fila in filas]
 
@@ -1144,11 +1149,71 @@ async def listar_motivos_descarte(
     "/blacklist/motivos",
     response_model=List[MotivoBlacklistResponse],
     operation_id="recruiting_blacklist_motivos",
-    dependencies=[acceso_pipeline],
+    dependencies=[acceso_pipeline_o_candidatos],
 )
 async def listar_motivos_blacklist(db: Session = Depends(get_db)):
-    """Motivos de Blacklist del catálogo, en su orden de presentación."""
+    """Motivos de Blacklist del catálogo, en su orden de presentación (combo de la ficha y filtro de la Blacklist)."""
     return MotivoBlacklistService.listar(db)
+
+
+@router.get(
+    "/blacklist",
+    response_model=BlacklistPagina,
+    operation_id="recruiting_blacklist_listar",
+    dependencies=[acceso_candidatos],
+)
+async def listar_blacklist(
+    busqueda: Optional[str] = Query(None, max_length=255, description="Nombre, apellido, email, DNI, teléfono o código"),
+    motivo_id: Optional[int] = Query(None, ge=1, description="Motivo del catálogo"),
+    pagina: int = Query(1, ge=1),
+    por_pagina: int = Query(POR_PAGINA, ge=1, le=MAXIMO),
+    db: Session = Depends(get_db),
+    empresa_id: uuid.UUID = Depends(get_empresa_activa),
+    current_user: Usuario = Depends(get_current_user),
+):
+    """Candidatos de la empresa activa que están en la Blacklist y el usuario puede ver, con su motivo y fecha."""
+    consulta = BlacklistService.consulta(
+        db, empresa_id, busqueda=busqueda, motivo_id=motivo_id, current_user=current_user
+    )
+    items, datos = paginar(consulta, pagina, por_pagina)
+    return BlacklistPagina(items=[BlacklistItem.from_model(c) for c in items], **datos)
+
+
+@router.post(
+    "/candidatos/{candidato_id}/blacklist",
+    response_model=CandidatoResponse,
+    operation_id="recruiting_candidatos_blacklist_agregar",
+    responses=responde(400, 404, 409),
+    dependencies=[acceso_candidatos],
+)
+async def agregar_a_blacklist(
+    candidato_id: uuid.UUID,
+    datos: BlacklistAgregarRequest,
+    db: Session = Depends(get_db),
+    empresa_id: uuid.UUID = Depends(get_empresa_activa),
+    current_user: Usuario = Depends(get_current_user),
+):
+    """Ingresa el candidato a la Blacklist con un motivo del catálogo (400 si no existe; 409 si ya estaba)."""
+    candidato = BlacklistService.agregar(db, empresa_id, str(candidato_id), datos, current_user=current_user)
+    return CandidatoResponse.from_model(candidato)
+
+
+@router.delete(
+    "/candidatos/{candidato_id}/blacklist",
+    response_model=CandidatoResponse,
+    operation_id="recruiting_candidatos_blacklist_quitar",
+    responses=responde(404, 409),
+    dependencies=[acceso_candidatos],
+)
+async def quitar_de_blacklist(
+    candidato_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    empresa_id: uuid.UUID = Depends(get_empresa_activa),
+    current_user: Usuario = Depends(get_current_user),
+):
+    """Reactiva al candidato: sale de la Blacklist y conserva el motivo del último ingreso (409 si no estaba)."""
+    candidato = BlacklistService.quitar(db, empresa_id, str(candidato_id), current_user=current_user)
+    return CandidatoResponse.from_model(candidato)
 
 
 @router.put(

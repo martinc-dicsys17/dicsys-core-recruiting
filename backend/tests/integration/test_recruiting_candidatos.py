@@ -344,15 +344,18 @@ def test_el_grupo_externos_no_puede_eliminar_candidatos(client, externo, empresa
 def test_permisos_de_la_interfaz_segun_el_grupo(client, externo, reclutador, empresa):
     de_externo = client.get(f"{URL}/permisos", headers=auth_headers(externo, empresa)).json()
     de_recruiting = client.get(f"{URL}/permisos", headers=auth_headers(reclutador, empresa)).json()
+    # «Asignar a búsqueda» desde el listado (sumado con Pipeline): EXTERNOS no asigna, igual que en el backend
     assert de_externo == {
         "puede_eliminar_candidatos": False,
         "puede_cargar_cv_general": False,
         "puede_carga_masiva": False,
+        "puede_asignar_candidatos": False,
     }
     assert de_recruiting == {
         "puede_eliminar_candidatos": True,
         "puede_cargar_cv_general": True,
         "puede_carga_masiva": True,
+        "puede_asignar_candidatos": True,
     }
 
 

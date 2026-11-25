@@ -85,9 +85,6 @@ const ENCABEZADO = 'text-[11px] uppercase tracking-[0.08em] font-bold text-dark-
           <span class="h-1.5 w-1.5 rounded-full" :class="ESTILO_MOTIVO.punto"></span>
           <span>{{ data.motivo }}</span>
         </Tag>
-        <p v-if="data.observacion" class="mt-2 line-clamp-1 text-xs text-dark-500" :title="data.observacion">
-          {{ data.observacion }}
-        </p>
       </template>
     </Column>
 
@@ -95,7 +92,6 @@ const ENCABEZADO = 'text-[11px] uppercase tracking-[0.08em] font-bold text-dark-
       <template #body="{ data }: { data: PersonaBlacklist }">
         <div class="whitespace-nowrap">
           <p class="text-[13px] font-semibold text-dark-800">{{ formatearFecha(data.fechaAlta) }}</p>
-          <p class="mt-1 text-xs text-dark-400">por {{ data.registradoPor }}</p>
         </div>
       </template>
     </Column>

@@ -4,8 +4,8 @@ import { esperarGrilla, filaDe } from '../helpers'
 /**
  * Ver candidato (ficha). Criterio legacy (candidato_detalle.html): modo lectura con todos los campos en solo lectura,
  * valores por defecto cuando faltan datos (Seniority «Semi Senior», Modalidad «Remoto», Fuente «Portal Propio»,
- * Disponibilidad «Inmediata»), pretensión «$ 1.500.000 ARS» / «US$ … USD» / «-», botones Agregar a Blacklist (solo
- * confirma y avisa que aún no está disponible), Editar (abre la edición Vue) y Volver (?volver=).
+ * Disponibilidad «Inmediata»), pretensión «$ 1.500.000 ARS» / «US$ … USD» / «-», botones Agregar / Quitar de Blacklist (con
+ * motivo del catálogo y confirmación), Editar (abre la edición Vue) y Volver (?volver=).
  */
 test.use({ storageState: estadoDe('autorizado') })
 
@@ -118,20 +118,29 @@ test.describe('datos mostrados', () => {
 })
 
 test.describe('acciones del encabezado', () => {
-  test('Agregar a Blacklist: confirma con el nombre, Cancelar cierra y «Sí, agregar» solo avisa que no está disponible', async ({ page, monitor }) => {
+  // Motivos reales: los seis que carga la migración 0007 en recruiting_motivos_blacklist.
+  const MOTIVOS = ['Conducta inapropiada', 'Datos falsos en el CV', 'Abandono del proceso', 'Incumplimiento de acuerdos', 'Conflicto de intereses', 'Otro motivo']
+
+  test('Agregar a Blacklist: modal con los motivos del catálogo, motivo obligatorio, Cancelar y clic afuera cierran sin llamar al backend', async ({ page, monitor }) => {
     await ir(page, semilla().candidatos.completo!.id)
     await page.locator('#btn-agregar-blacklist').click()
-    const modal = page.getByRole('dialog', { name: '¿Agregar a Blacklist?' })
-    await expect(modal).toContainText('¿Estás seguro de mandar a Camila Completa a la Blacklist?')
+    const modal = page.getByRole('dialog', { name: 'Agregar candidato a Blacklist' })
+    await expect(modal).toContainText('¿Está seguro de que desea incorporar este candidato a la Blacklist?')
+    await expect(modal).toContainText('Camila Completa')
+    await expect(modal.getByText('Seleccione un motivo *')).toBeVisible()
+    const combo = modal.getByTestId('motivo-blacklist')
+    await expect(combo.locator('option:not([disabled])')).toHaveText(MOTIVOS)
+    // Sin motivo no se puede confirmar
+    await expect(modal.getByTestId('confirmar-blacklist')).toBeDisabled()
+    await combo.selectOption({ label: 'Abandono del proceso' })
+    await expect(modal.getByTestId('confirmar-blacklist')).toBeEnabled()
     await modal.getByRole('button', { name: 'Cancelar' }).click()
     await expect(modal).toHaveCount(0)
+    // Al volver a abrir, el motivo arranca vacío
     await page.locator('#btn-agregar-blacklist').click()
+    await expect(modal.getByTestId('confirmar-blacklist')).toBeDisabled()
     await page.mouse.click(5, 5) // clic fuera de la tarjeta: cierra (legacy: @click.self)
     await expect(modal).toHaveCount(0)
-    await page.locator('#btn-agregar-blacklist').click()
-    await page.getByRole('button', { name: 'Sí, agregar' }).click()
-    await expect(page.getByRole('status')).toHaveText('El alta a Blacklist todavía no está disponible.')
-    await expect(page.getByRole('status')).toHaveCount(0, { timeout: 8000 }) // el aviso se oculta solo
     expect(monitor.mutaciones, 'no llama a ningún endpoint').toHaveLength(0)
   })
 
@@ -139,10 +148,69 @@ test.describe('acciones del encabezado', () => {
   test('Agregar a Blacklist: la tecla Escape cierra el modal', async ({ page }) => {
     await ir(page, semilla().candidatos.completo!.id)
     await page.locator('#btn-agregar-blacklist').click()
-    const modal = page.getByRole('dialog', { name: '¿Agregar a Blacklist?' })
+    const modal = page.getByRole('dialog', { name: 'Agregar candidato a Blacklist' })
     await expect(modal).toBeVisible()
     await page.keyboard.press('Escape')
     await expect(modal).toHaveCount(0, { timeout: 3000 })
+  })
+
+  test('Blacklist: bloquear desde la ficha, verlo en la pantalla Blacklist y reactivar desde la ficha y desde la pantalla', async ({ page, monitor }) => {
+    const c = semilla().candidatos.usd!
+    await ir(page, c.id)
+    await expect(page.getByTestId('indicador-blacklist')).toHaveCount(0)
+
+    // Bloqueo con motivo: ficha abierta directamente, así que vuelve a la grilla general con el aviso de éxito
+    await page.locator('#btn-agregar-blacklist').click()
+    const modal = page.getByRole('dialog', { name: 'Agregar candidato a Blacklist' })
+    await modal.getByTestId('motivo-blacklist').selectOption({ label: 'Datos falsos en el CV' })
+    await modal.getByTestId('confirmar-blacklist').click()
+    await expect(page).toHaveURL(/\/v2\/recruiting\/candidatos(\?(?!.*aviso=).*)?$/)
+    await expect(page.getByText('El candidato se agregó a la Blacklist.')).toBeVisible()
+    expect(monitor.mutacionesDe(/blacklist/).map((m) => [m.metodo, m.cuerpo])).toEqual([['POST', '{"motivo_blacklist_id":2}']])
+
+    // En la ficha (y al recargarla) figura bloqueado, con motivo y fecha, y la acción pasa a ser «Quitar»
+    await ir(page, c.id)
+    await expect(page.getByTestId('indicador-blacklist')).toHaveText('En Blacklist')
+    await expect(page.getByTestId('detalle-blacklist')).toContainText('Motivo: Datos falsos en el CV')
+    await expect(page.getByTestId('detalle-blacklist')).toContainText(/Desde el \d{2}\/\d{2}\/\d{4} \d{2}:\d{2}/)
+    await expect(page.locator('#btn-agregar-blacklist')).toHaveCount(0)
+    await expect(page.locator('#btn-quitar-blacklist')).toBeVisible()
+    await page.reload()
+    await expect(page.getByTestId('indicador-blacklist')).toBeVisible()
+
+    // Aparece en la pantalla Blacklist con su motivo
+    await page.goto('/v2/recruiting/blacklist')
+    const fila = page.locator('tr', { hasText: `${c.apellido}, ${c.nombre}` })
+    await expect(fila).toContainText('Datos falsos en el CV')
+
+    // Reactivación desde la ficha: Cancelar no hace nada; Confirmar lo quita
+    await ir(page, c.id)
+    await page.locator('#btn-quitar-blacklist').click()
+    const quitar = page.getByRole('dialog', { name: 'Quitar candidato de Blacklist' })
+    await expect(quitar).toContainText('¿Está seguro de que desea quitar este candidato de la Blacklist?')
+    await quitar.getByRole('button', { name: 'Cancelar' }).click()
+    await expect(quitar).toHaveCount(0)
+    await expect(page.getByTestId('indicador-blacklist')).toBeVisible()
+    await page.locator('#btn-quitar-blacklist').click()
+    await quitar.getByTestId('confirmar-quitar-blacklist').click()
+    await expect(page.getByRole('status')).toHaveText('El candidato se quitó de la Blacklist.')
+    await expect(page.getByTestId('indicador-blacklist')).toHaveCount(0)
+    await expect(page.locator('#btn-agregar-blacklist')).toBeVisible()
+
+    // Reactivación desde la pantalla Blacklist
+    await page.locator('#btn-agregar-blacklist').click()
+    await modal.getByTestId('motivo-blacklist').selectOption({ label: 'Otro motivo' })
+    await modal.getByTestId('confirmar-blacklist').click()
+    await expect(page.getByText('El candidato se agregó a la Blacklist.')).toBeVisible()
+    await page.goto('/v2/recruiting/blacklist')
+    await fila.click()
+    await page.getByRole('button', { name: 'Reactivar persona' }).click()
+    await page.getByRole('button', { name: 'Sí, reactivar' }).click()
+    await expect(page.getByText('Persona reactivada correctamente. Se quitó de Blacklist')).toBeVisible()
+    await expect(fila).toHaveCount(0)
+    await ir(page, c.id)
+    await expect(page.getByTestId('indicador-blacklist')).toHaveCount(0)
+    expect(monitor.mutacionesDe(/blacklist/).map((m) => m.metodo)).toEqual(['POST', 'DELETE', 'POST', 'DELETE'])
   })
 
   test('Editar abre la pantalla de edición (Vue) con el formulario cargado', async ({ page }) => {

@@ -136,8 +136,12 @@ export function categoriasResumen(reporte: ReporteLote | null | undefined): Cate
   return filas.filter((f) => f.siempre || f.valor > 0).map(({ siempre: _siempre, ...fila }) => fila)
 }
 
-/** Error del alta con CV cuyo email ya existe: se informa con el email, sin el texto técnico del backend. */
+/**
+ * Error del alta con CV cuyo email ya existe: se informa con el email, sin el texto técnico del backend. El 409 de un
+ * candidato en Blacklist no es un duplicado: se muestra tal cual lo manda el backend.
+ */
 export function mensajeEmailExistente(mensaje: string, estado: number): string | null {
+  if (mensaje.includes('está en Blacklist')) return null
   if (estado !== 409 && !mensaje.includes('Ya existe un candidato registrado con este email')) return null
   const email = /([a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+)/.exec(mensaje)?.[1]
   return email

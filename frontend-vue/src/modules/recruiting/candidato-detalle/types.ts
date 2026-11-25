@@ -29,4 +29,9 @@ export interface CandidatoDetalle {
   fuente?: string | null
   disponibilidad?: string | null
   observaciones?: string | null
+  /** Blacklist: situación vigente, fecha UTC sin zona del último movimiento y motivo del último ingreso. */
+  is_blacklist?: boolean
+  blacklist_date?: string | null
+  motivo_blacklist_id?: number | null
+  motivo_blacklist?: string | null
 }

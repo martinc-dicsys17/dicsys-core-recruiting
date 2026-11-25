@@ -352,6 +352,11 @@ class CandidatoResponse(BaseModel):
     created_at: datetime
     updated_at: datetime
     tiene_pipeline: bool = False
+    # Blacklist: situación vigente, fecha del último movimiento (ingreso o salida) y motivo del último ingreso
+    is_blacklist: bool = False
+    blacklist_date: Optional[datetime] = None
+    motivo_blacklist_id: Optional[int] = None
+    motivo_blacklist: Optional[str] = None
 
     @classmethod
     def from_model(cls, obj) -> "CandidatoResponse":
@@ -386,11 +391,62 @@ class CandidatoResponse(BaseModel):
             creador_id=str(obj.creador_id) if obj.creador_id else None,
             created_at=obj.created_at,
             updated_at=obj.updated_at,
+            is_blacklist=bool(getattr(obj, "is_blacklist", False)),
+            blacklist_date=getattr(obj, "blacklist_date", None),
+            motivo_blacklist_id=getattr(obj, "motivo_blacklist_id", None),
+            motivo_blacklist=_texto_motivo_blacklist(obj),
         )
+
+
+def _texto_motivo_blacklist(obj) -> Optional[str]:
+    motivo = getattr(obj, "motivo_blacklist_rel", None)
+    return motivo.motivo if motivo is not None else None
 
 
 class CandidatoPagina(Pagina[CandidatoResponse]):
     """Página del listado de candidatos."""
+
+
+class BlacklistAgregarRequest(BaseModel):
+    """Ingreso de un candidato a la Blacklist: el motivo del catálogo es obligatorio."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    motivo_blacklist_id: int = Field(..., ge=1)
+
+
+class BlacklistItem(BaseModel):
+    """Un candidato que está en la Blacklist, como lo muestra la pantalla Blacklist."""
+
+    id: str
+    codigo: Optional[str] = None
+    nombre: str
+    apellido: str
+    dni: Optional[str] = None
+    email: str
+    telefono: Optional[str] = None
+    motivo_blacklist_id: Optional[int] = None
+    motivo_blacklist: Optional[str] = None
+    blacklist_date: Optional[datetime] = None
+
+    @classmethod
+    def from_model(cls, obj) -> "BlacklistItem":
+        return cls(
+            id=str(obj.id),
+            codigo=obj.codigo,
+            nombre=obj.nombre,
+            apellido=obj.apellido or "",
+            dni=obj.dni,
+            email=obj.email,
+            telefono=obj.telefono,
+            motivo_blacklist_id=obj.motivo_blacklist_id,
+            motivo_blacklist=_texto_motivo_blacklist(obj),
+            blacklist_date=obj.blacklist_date,
+        )
+
+
+class BlacklistPagina(Pagina[BlacklistItem]):
+    """Página del listado de la Blacklist."""
 
 
 class CandidatoEliminado(BaseModel):

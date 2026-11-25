@@ -36,6 +36,7 @@ from backend.modules.recruiting.models import (
     Provincia,
     RecruitingHabilidad,
     RecruitingLider,
+    RecruitingMotivoBlacklist,
     RecruitingNivelSeniority,
     RecruitingPerfilPuesto,
     RecruitingReclutador,
@@ -47,6 +48,7 @@ from backend.modules.recruiting.models import (
 )
 from backend.modules.recruiting.schemas import (
     AsignarCandidatoRequest,
+    BlacklistAgregarRequest,
     CandidatoCreate,
     CandidatoUpdate,
     OportunidadCreate,
@@ -150,9 +152,11 @@ class DashboardService:
             Solicitud.activo.is_(True),
             *alcance.filtro_busquedas(),
         ]
+        # Indicadores operativos: sin los candidatos en Blacklist (los avisos de cambios de etapa son historial)
         candidatos_visibles = [
             Candidato.empresa_id == empresa_id,
             Candidato.activo.is_(True),
+            Candidato.is_blacklist.is_(False),
             *alcance.filtro_candidatos(),
         ]
 
@@ -202,8 +206,8 @@ class DashboardService:
 
     @staticmethod
     def _en_proceso(db: Session, empresa_id: uuid.UUID, alcance: AlcanceRecruiting) -> int:
-        """Candidatos 'En proceso' en el pipeline (GestionBusqueda). Sin ninguno, cuenta las postulaciones del modelo
-        anterior (Postulacion), como el módulo original."""
+        """Candidatos 'En proceso' en el pipeline (GestionBusqueda), sin los que están en Blacklist. Sin ninguno, cuenta
+        las postulaciones del modelo anterior (Postulacion), como el módulo original."""
         en_pipeline = db.scalar(
             select(func.count())
             .select_from(GestionBusqueda)
@@ -213,6 +217,7 @@ class DashboardService:
                 GestionBusqueda.activo.is_(True),
                 GestionBusqueda.deleted_at.is_(None),
                 Candidato.deleted_at.is_(None),
+                Candidato.is_blacklist.is_(False),
                 GestionBusqueda.estado == ESTADO_EN_PROCESO,
                 *alcance.filtro_candidatos(),
             )
@@ -228,6 +233,7 @@ class DashboardService:
                 Postulacion.activo.is_(True),
                 Postulacion.deleted_at.is_(None),
                 Candidato.deleted_at.is_(None),
+                Candidato.is_blacklist.is_(False),
                 Postulacion.estado == ESTADO_EN_PROCESO,
                 *alcance.filtro_candidatos(),
             )
@@ -716,6 +722,22 @@ def _clave_ubicacion(nombre: Optional[str]) -> str:
     return " ".join(sin_tildes.casefold().split())
 
 
+def _filtrar_por_palabras(query, busqueda: Optional[str], columnas):
+    """Búsqueda de texto: cada palabra debe aparecer en alguna de las columnas (AND entre palabras, OR entre columnas),
+    por lo que "juan perez" encuentra nombre="juan" + apellido="perez". Sin distinguir mayúsculas ni acentos."""
+    for palabra in _clave_ubicacion(busqueda).split():
+        patron = "%" + palabra.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        query = query.filter(
+            or_(
+                *[
+                    func.translate(func.lower(columna), _ACENTOS_ORIGEN, _ACENTOS_DESTINO).like(patron, escape="\\")
+                    for columna in columnas
+                ]
+            )
+        )
+    return query
+
+
 class CatalogoCandidatosService:
     """Lecturas de los catálogos de Parámetros que alimentan los combos del formulario y los filtros del listado."""
 
@@ -819,6 +841,19 @@ class CVDuplicadoDistintoError(CVEmailDuplicadoError):
         super().__init__(email, candidato_id)
         self.actual = actual
         self.nuevo = nuevo
+
+
+class CVCandidatoEnBlacklistError(HTTPException):
+    """El CV (o el alta por email) corresponde a un candidato en Blacklist: se rechaza sin crear otro candidato, sin
+    asociarlo a búsquedas y sin tocar su CV ni su ficha. No es un «duplicado»: ningún camino lo asocia igual."""
+
+    def __init__(self, email: str, candidato_id: Optional[uuid.UUID] = None):
+        self.email = email
+        self.candidato_id = candidato_id
+        super().__init__(
+            status_code=409,
+            detail=f"El candidato con el email {email} está en Blacklist: no se cargó el CV ni se modificó su ficha.",
+        )
 
 
 MENSAJE_ERROR_INTERNO = "No se pudo completar la operación. Intentá nuevamente"
@@ -946,7 +981,7 @@ class CandidatoService:
         """
         Consulta de candidatos de la empresa activa con filtros opcionales y acotada al ownership del usuario; el router
         la pagina con paginar(). Orden: más recientes primero.
-        - Siempre excluye las bajas lógicas (activo == False o deleted_at).
+        - Siempre excluye las bajas lógicas (activo == False o deleted_at) y los candidatos en Blacklist.
         - `estado` filtra por el estado del candidato (Activo, Rechazado, Baja del proceso, Sin respuesta).
         """
         query = db.query(Candidato).filter(
@@ -956,8 +991,10 @@ class CandidatoService:
         rol = obtener_rol_recruiting(db, current_user, empresa_id)
         query = aplicar_filtro_ownership_candidatos(query, current_user, rol, db, empresa_id=empresa_id)
 
-        # Siempre excluir bajas lógicas/soft delete
-        query = query.filter(Candidato.activo.is_(True), Candidato.deleted_at.is_(None))
+        # Siempre excluir bajas lógicas/soft delete y los candidatos en Blacklist (se ven en su propia pantalla)
+        query = query.filter(
+            Candidato.activo.is_(True), Candidato.deleted_at.is_(None), Candidato.is_blacklist.is_(False)
+        )
 
         estado_limpio = (estado or "").strip()
         if estado_limpio:
@@ -966,25 +1003,11 @@ class CandidatoService:
         if fuente:
             query = query.filter(Candidato.fuente == fuente.strip())
 
-        # Búsqueda de texto: cada palabra debe aparecer en algún campo (AND entre palabras, OR entre campos), por lo que
-        # "juan perez" encuentra nombre="juan" + apellido="perez". Sin distinguir mayúsculas ni acentos.
-        for palabra in _clave_ubicacion(busqueda).split():
-            patron = "%" + palabra.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
-            query = query.filter(
-                or_(
-                    *[
-                        func.translate(func.lower(columna), _ACENTOS_ORIGEN, _ACENTOS_DESTINO).like(patron, escape="\\")
-                        for columna in (
-                            Candidato.codigo,
-                            Candidato.nombre,
-                            Candidato.apellido,
-                            Candidato.email,
-                            Candidato.dni,
-                            Candidato.ubicacion,
-                        )
-                    ]
-                )
-            )
+        query = _filtrar_por_palabras(
+            query,
+            busqueda,
+            (Candidato.codigo, Candidato.nombre, Candidato.apellido, Candidato.email, Candidato.dni, Candidato.ubicacion),
+        )
 
         if seniority:
             query = query.filter(Candidato.seniority.ilike(seniority.strip()))
@@ -1185,6 +1208,13 @@ class CandidatoService:
         return candidato
 
     @staticmethod
+    def exigir_fuera_de_blacklist(candidato: Candidato, mensaje: str) -> None:
+        """409 si el candidato está en Blacklist: no se lo asigna a búsquedas ni se lo mueve en el pipeline. Sus
+        postulaciones y gestiones previas quedan como estaban."""
+        if candidato.is_blacklist:
+            raise HTTPException(status_code=409, detail=mensaje)
+
+    @staticmethod
     def validar_operable(
         db: Session, empresa_id: uuid.UUID, id: str, current_user: Optional[Usuario] = None
     ) -> Candidato:
@@ -1292,6 +1322,12 @@ class CandidatoService:
         )
 
         if existente:
+            # Un candidato en Blacklist no se actualiza por un alta con su email (ni desde una búsqueda asignada)
+            if existente.is_blacklist:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"El candidato con el email {email_limpio} está en Blacklist: no se modificó su ficha.",
+                )
             if current_user:
                 rol = obtener_rol_recruiting(db, current_user, empresa_id)
                 if rol != ROL_ADMIN and existente.creador_id and existente.creador_id != current_user.id:
@@ -1517,6 +1553,8 @@ class CandidatoService:
         from backend.core.storage import cloud_storage
 
         candidato = CandidatoService.get_by_id(db, empresa_id, id)
+        if candidato.is_blacklist:
+            raise HTTPException(status_code=409, detail="El candidato está en Blacklist: no se puede reemplazar su CV.")
 
         if not archivo.filename:
             raise HTTPException(status_code=400, detail="No se seleccionó ningún archivo de CV")
@@ -3925,6 +3963,9 @@ class CandidatoService:
         except Exception as e_query:
             raise CVPersistenciaError(email_candidato, e_query) from e_query
         if existente:
+            # Blacklist: antes de cualquier modo (omitir, comparar o actualizar) y de guardar nada en el storage
+            if existente.deleted_at is None and existente.is_blacklist:
+                raise CVCandidatoEnBlacklistError(email_candidato, existente.id)
             if modo_duplicado == "omitir" or existente.deleted_at is not None:
                 raise CVEmailDuplicadoError(email_candidato)
             if validar_permiso_existente:
@@ -5106,6 +5147,82 @@ def _nombre_completo(usuario: Usuario) -> str:
     return f"{usuario.nombre} {usuario.apellido}".strip() if usuario.apellido else usuario.nombre
 
 
+class BlacklistService:
+    """Ingreso y salida de candidatos de la Blacklist, y su listado.
+
+    El acceso es el de la ficha: candidato de la empresa activa que el usuario puede ver (404/403 si no). La fecha
+    (blacklist_date) registra el último movimiento, ingreso o salida; al salir se conserva el motivo del último
+    ingreso como referencia."""
+
+    @staticmethod
+    def agregar(
+        db: Session,
+        empresa_id: uuid.UUID,
+        candidato_id: str,
+        datos: BlacklistAgregarRequest,
+        current_user: Optional[Usuario] = None,
+    ) -> Candidato:
+        candidato = CandidatoService.get_ficha(db, empresa_id, candidato_id, current_user=current_user)
+        if candidato.is_blacklist:
+            raise HTTPException(status_code=409, detail="El candidato ya está en la Blacklist.")
+        motivo = (
+            db.query(RecruitingMotivoBlacklist)
+            .filter(RecruitingMotivoBlacklist.id == datos.motivo_blacklist_id)
+            .first()
+        )
+        if motivo is None:
+            raise HTTPException(status_code=400, detail="El motivo de Blacklist seleccionado no existe.")
+        candidato.is_blacklist = True
+        candidato.motivo_blacklist_id = motivo.id
+        candidato.blacklist_date = utc_now()
+        candidato.updated_by = getattr(current_user, "email", None)
+        db.commit()
+        db.refresh(candidato)
+        return candidato
+
+    @staticmethod
+    def quitar(
+        db: Session, empresa_id: uuid.UUID, candidato_id: str, current_user: Optional[Usuario] = None
+    ) -> Candidato:
+        candidato = CandidatoService.get_ficha(db, empresa_id, candidato_id, current_user=current_user)
+        if not candidato.is_blacklist:
+            raise HTTPException(status_code=409, detail="El candidato no está en la Blacklist.")
+        candidato.is_blacklist = False
+        candidato.blacklist_date = utc_now()
+        candidato.updated_by = getattr(current_user, "email", None)
+        db.commit()
+        db.refresh(candidato)
+        return candidato
+
+    @staticmethod
+    def consulta(
+        db: Session,
+        empresa_id: uuid.UUID,
+        busqueda: Optional[str] = None,
+        motivo_id: Optional[int] = None,
+        current_user: Optional[Usuario] = None,
+    ):
+        """Candidatos en la Blacklist que el usuario puede ver, sin las bajas lógicas; el router la pagina con
+        paginar(). Búsqueda como la de la grilla (cada palabra en algún campo, sin mayúsculas ni acentos), también por
+        teléfono. Orden: el ingreso más reciente primero."""
+        query = db.query(Candidato).filter(
+            Candidato.empresa_id == empresa_id,
+            Candidato.is_blacklist.is_(True),
+            Candidato.activo.is_(True),
+            Candidato.deleted_at.is_(None),
+        )
+        rol = obtener_rol_recruiting(db, current_user, empresa_id)
+        query = aplicar_filtro_ownership_candidatos(query, current_user, rol, db, empresa_id=empresa_id)
+        if motivo_id is not None:
+            query = query.filter(Candidato.motivo_blacklist_id == motivo_id)
+        query = _filtrar_por_palabras(
+            query,
+            busqueda,
+            (Candidato.codigo, Candidato.nombre, Candidato.apellido, Candidato.email, Candidato.dni, Candidato.telefono),
+        )
+        return query.order_by(Candidato.blacklist_date.desc(), Candidato.apellido.asc())
+
+
 class OportunidadService:
     """Búsquedas de Recruiting (recruiting_oportunidades): listado, alta, edición, asignaciones y catálogos de los
     combos del formulario. Origen: SolicitudService del módulo original."""
@@ -5241,7 +5358,7 @@ class OportunidadService:
     @staticmethod
     def contadores_pipeline(db: Session, empresa_id: uuid.UUID, solicitud_ids: List[uuid.UUID]) -> Dict[uuid.UUID, Dict[str, int]]:
         """Contadores del embudo de cada búsqueda, calculados sobre el Pipeline real (recruiting_gestionBusqueda) y con una
-        sola consulta: no dependen de quién consulta."""
+        sola consulta: no dependen de quién consulta. No cuentan a los candidatos en Blacklist."""
         resultado = {i: {"candidatos_pipeline": 0, "q_activos": 0, **{c: 0 for c in OportunidadService.ETAPAS_DE_CONTADOR}} for i in solicitud_ids}
         if not solicitud_ids:
             return resultado
@@ -5256,6 +5373,7 @@ class OportunidadService:
                 GestionBusqueda.activo.is_(True),
                 GestionBusqueda.deleted_at.is_(None),
                 Candidato.deleted_at.is_(None),
+                Candidato.is_blacklist.is_(False),
             )
             .group_by(GestionBusqueda.oportunidad_id, GestionBusqueda.etapa_actual, GestionBusqueda.estado)
             .all()
@@ -5702,9 +5820,12 @@ class CandidatosDeBusquedaService:
         current_user: Optional[Usuario] = None,
         etapa: Optional[str] = None,
         alcance: Optional[str] = None,
+        sin_blacklist: bool = False,
     ) -> List[Dict[str, Any]]:
         """Candidatos vigentes de la búsqueda, con su etapa y estado. `etapa` filtra por una etapa ('Todas' o vacío no
-        filtra) y `alcance='propios'` deja solo los que cargó el usuario (se suma a la visibilidad, nunca la amplía)."""
+        filtra) y `alcance='propios'` deja solo los que cargó el usuario (se suma a la visibilidad, nunca la amplía).
+        `sin_blacklist` deja afuera a los candidatos en Blacklist: lo usan las vistas operativas del Pipeline (tabla y
+        columnas); los «Candidatos asignados» de la búsqueda los siguen mostrando (su gestión no se toca)."""
         solicitud = OportunidadService.get_by_id(db, empresa_id, oportunidad_id, current_user=current_user)
         query = (
             db.query(GestionBusqueda, Candidato)
@@ -5718,6 +5839,8 @@ class CandidatosDeBusquedaService:
             )
         )
         query = CandidatosDeBusquedaService._filtro_visibilidad(query, db, empresa_id, current_user)
+        if sin_blacklist:
+            query = query.filter(Candidato.is_blacklist.is_(False))
         if etapa and etapa.strip().lower() != "todas":
             query = query.filter(func.lower(GestionBusqueda.etapa_actual) == etapa.strip().lower())
         if (alcance or "").strip().lower() == "propios":
@@ -5781,7 +5904,8 @@ class CandidatosDeBusquedaService:
         current_user: Optional[Usuario] = None,
     ) -> List[Dict[str, Any]]:
         """Smart Matching: candidatos activos que el usuario ve y que comparten skills o habilidades con la búsqueda
-        (nombre, apellido, código o email opcionales), sin los ya asignados; el de mayor coincidencia primero."""
+        (nombre, apellido, código o email opcionales), sin los ya asignados ni los que están en Blacklist; el de mayor
+        coincidencia primero."""
         OportunidadService.exigir_no_externo(
             db, empresa_id, current_user, "Los usuarios del grupo EXTERNOS no tienen acceso a Smart Matching"
         )
@@ -5807,8 +5931,12 @@ class CandidatosDeBusquedaService:
         skills_busqueda = lista_de_textos(solicitud.skills)
         habilidades_busqueda = lista_de_textos(solicitud.habilidades)
 
+        # Sin bajas lógicas ni candidatos en Blacklist: el filtro va antes del límite de 100, no después
         query = db.query(Candidato).filter(
-            Candidato.empresa_id == empresa_id, Candidato.activo.is_(True), Candidato.deleted_at.is_(None)
+            Candidato.empresa_id == empresa_id,
+            Candidato.activo.is_(True),
+            Candidato.deleted_at.is_(None),
+            Candidato.is_blacklist.is_(False),
         )
         query = CandidatosDeBusquedaService._filtro_visibilidad(query, db, empresa_id, current_user)
         termino = (busqueda or "").strip()
@@ -5895,6 +6023,10 @@ class CandidatosDeBusquedaService:
             empresa_id,
             str(datos.candidato_id),
             current_user=None if desde_busqueda_asignada else current_user,
+        )
+        # Antes de crear nada: vale también para el alta o la carga de CV desde una búsqueda asignada
+        CandidatoService.exigir_fuera_de_blacklist(
+            candidato, "No se puede asignar este candidato porque está en Blacklist"
         )
 
         if solicitud.estado != ESTADO_BUSQUEDA_ABIERTA:

@@ -35,6 +35,10 @@ individual (con modal de comparación si el email ya existe con otro CV), carga 
 | `POST /candidatos/cargar-cv-masivo/iniciar`, `GET .../{lote}/estado`, `POST .../{lote}/cancelar` | Carga masiva en segundo plano y su avance |
 | `GET /candidatos/permisos`, `GET /candidatos/perfiles-puesto` | Acciones habilitadas del usuario y perfiles para el combo «Puesto» |
 | `GET /skills`, `/habilidades`, `/niveles-seniority`, `/provincias`, `/ciudades` | Catálogos de solo lectura para los combos (su ABM es de Parámetros) |
+| `POST /candidatos/{id}/blacklist` (`recruiting_candidatos_blacklist_agregar`) | Ingresa el candidato a la Blacklist con `motivo_blacklist_id` (400 si el motivo no existe, 409 si ya estaba) |
+| `DELETE /candidatos/{id}/blacklist` (`recruiting_candidatos_blacklist_quitar`) | Lo reactiva; conserva el motivo del último ingreso (409 si no estaba) |
+| `GET /blacklist` (`recruiting_blacklist_listar`) | Candidatos en Blacklist, paginado, con `busqueda` (también por teléfono) y `motivo_id` |
+| `GET /blacklist/motivos` | Catálogo de motivos (Candidatos o Pipeline); su ABM es de Parámetros |
 
 ### Reglas
 
@@ -49,6 +53,34 @@ individual (con modal de comparación si el email ya existe con otro CV), carga 
 - **Datos nuevos sin tildes** (provincias, ciudades, localidades detectadas en un CV).
 - **CV**: se guardan en `recruiting/cv/…` del storage; los archivos de un lote se archivan en
   `cv_procesados_ok`, `cv_errores` y `cv_duplicados` (carpeta `CV_STORAGE_DIR`, `/data/cv`, volumen `./data/cv`), y cada carga queda en `recruiting_historial_cargas_cv`.
+
+### Blacklist
+
+Personas no entrevistables. Esquema: `recruiting_candidatos.is_blacklist` (NOT NULL, default false),
+`blacklist_date` y `motivo_blacklist_id` (FK a `recruiting_motivos_blacklist`, `ON DELETE RESTRICT`), revisiones 0008 y
+0009; el catálogo de motivos es la 0007. Código: `BlacklistService` (`services.py`).
+
+- **Ingreso y salida**: el acceso es el de la ficha (empresa activa y visibilidad; un EXTERNOS solo opera sobre los
+  candidatos que cargó). `blacklist_date` registra el último movimiento (ingreso o salida); al salir se conserva el
+  motivo del último ingreso. Un motivo en uso no se puede borrar del catálogo (409).
+- **Exclusión**: un candidato bloqueado no aparece en la grilla general (`GET /candidatos`) ni en Smart Matching
+  (`GET /oportunidades/{id}/candidatos-compatibles`, filtrado antes del tope de 100), y no recibe búsquedas elegibles
+  (`GET /candidatos/{id}/busquedas-elegibles` responde vacío). Se ve en su ficha y en la pantalla Blacklist.
+- **Vistas operativas**: no aparece en el Pipeline de una búsqueda (`pipeline-candidatos`), en las columnas ni en el
+  resumen de la vista global, ni en los contadores (`pipeline-contadores` y los del embudo de cada búsqueda). En el
+  Dashboard de Recruiting no cuenta en «Total candidatos», «En proceso» ni en los avisos de candidatos nuevos; en el
+  Manager Dashboard no figura como estancado. Lo histórico (avisos de cambios de etapa, postulaciones y tiempos del
+  Manager) y los «Candidatos asignados» de la búsqueda lo siguen mostrando. Al reactivarlo vuelve con la gestión que
+  tenía.
+- **Operaciones bloqueadas** (409): asignarlo a una búsqueda (`CandidatosDeBusquedaService.asignar`) y moverlo,
+  descartarlo o reingresarlo en el pipeline (`PipelineService._mover`). Sus postulaciones y gestiones anteriores quedan
+  como estaban.
+- **CV y altas con su email** (409, sin crear otro candidato, sin asociarlo y sin tocar su CV ni su ficha): la carga
+  individual, «actualizar-cv», la carga desde una búsqueda asignada y la masiva (`procesar_cv_bytes`, antes de guardar
+  nada; en la masiva solo se rechaza ese archivo, como error de validación, y el lote sigue), el alta manual con su
+  email (también desde una búsqueda), la subida de CV a su ficha y «actualizar» un caso de CV duplicado.
+- **Pantallas Vue**: la ficha pide el motivo y, al guardar, vuelve a la grilla con sus filtros y página; la pantalla
+  Blacklist (`/v2/recruiting/blacklist`) lista, busca, filtra por motivo y reactiva.
 
 ### Dependencias propias de la carga de CV
 
@@ -119,6 +151,7 @@ Lo que sigue en Flask, y por qué:
   reclutadores, y no ve el líder, el tipo ni Smart Matching.
 - **Búsqueda Ganada = cerrada**: no admite cambios, asignaciones ni candidatos (409). Pasa a Ganada sola cuando un
   candidato llega a Ingreso.
+- **Blacklist**: Smart Matching no sugiere candidatos bloqueados y asignar uno responde 409 (ver Candidatos).
 - **Contadores del embudo** (`candidatos_pipeline`, `coordinando_entrevista`...): salen del Pipeline real
   (`recruiting_gestionBusqueda`), no dependen de quién consulta, no cuentan descartados y el listado y el detalle los
   calculan al responder. Se persisten al sumar, quitar, mover o descartar un candidato. Coordinando = Candidato y
@@ -195,6 +228,8 @@ desde la búsqueda: Búsquedas; duplicados: Dashboard).
 - **Ingreso cierra la búsqueda** (Ganada) en la misma transacción; una Ganada no admite movimientos (409). El único
   adjunto que admite es el del movimiento a Ingreso que la cerró (mismo usuario, dentro de 10 minutos, uno por candidato).
 - **Cada movimiento** deja su fila en `recruiting_historial_pipeline`.
+- **Blacklist**: un candidato bloqueado no se mueve, descarta ni reingresa (409), y no aparece en la tabla, las columnas,
+  el resumen ni los contadores; su gestión queda intacta y vuelve al reactivarlo.
 - **EXTERNOS**: ven la tabla de sus búsquedas asignadas con los candidatos que no presentaron anónimos; no mueven,
   descartan, adjuntan ni ven adjuntos, motivos, responsables ni salarios.
 - **Alta de EXTERNOS desde su búsqueda**: crea la ficha a su nombre y la asocia (la búsqueda debe estar Abierta). Con el

@@ -3,9 +3,10 @@ import { AlertCircle, FileUp, Plus, Upload } from '@lucide/vue'
 import Button from 'primevue/button'
 import Toast from 'primevue/toast'
 import { useToast } from 'primevue/usetoast'
-import { computed, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
+import { AVISO_BLACKLIST } from '../candidato-detalle/presentacion'
 import { candidatosRepository } from './api/candidatos.repository'
 import AsignarBusquedaDialog from './components/AsignarBusquedaDialog.vue'
 import CargaCvIndividualDialog from './components/CargaCvIndividualDialog.vue'
@@ -116,6 +117,15 @@ watch(
   },
   { immediate: true },
 )
+
+// La ficha vuelve con ?aviso=blacklist después de agregar al candidato a la Blacklist: se avisa y se limpia la URL.
+// En onMounted y no en el setup: el <Toast> de esta pantalla tiene que estar montado para recibir el aviso.
+onMounted(() => {
+  if (ruta.query.aviso !== AVISO_BLACKLIST) return
+  toast.add({ severity: 'success', summary: 'El candidato se agregó a la Blacklist.', life: 5000 })
+  const { aviso: _aviso, ...resto } = ruta.query
+  void router.replace({ query: resto })
+})
 
 const ESTILOS_TOAST = { root: { class: 'top-20! z-50' } }
 const BOTON_CARGA =

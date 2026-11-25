@@ -1,61 +1,70 @@
-import { PERSONAS_DEMO } from '../demo/blacklist.demo-data'
-import type { MotivoBlacklist, PersonaBlacklist } from '../types'
+import { ErrorApi, irAlLoginSiSesionVencida } from '../../candidato-nuevo/api/candidatos.repository'
+import { personaDesdeApi } from '../presentacion'
+import type { BlacklistItemApi, MotivoBlacklist, PersonaBlacklist } from '../types'
 
 /**
- * Catálogo de motivos: viene del backend (tabla recruiting_motivos_blacklist), por el proxy /api/v1 de Flask,
- * que agrega el token de la sesión. No hay textos fijos.
+ * Acceso a datos de Blacklist: todo va al backend real por el proxy /api/v1 de Flask, que agrega el token de la sesión.
+ * Desde esta pantalla se consulta el listado y se reactiva una persona (se la quita de Blacklist); el ingreso se hace
+ * desde la ficha del candidato.
  */
-export async function listarMotivos(): Promise<MotivoBlacklist[]> {
-  const respuesta = await fetch('/api/v1/recruiting/blacklist/motivos', { headers: { Accept: 'application/json' } })
-  if (!respuesta.ok) throw new Error('No se pudieron cargar los motivos.')
-  return (await respuesta.json()) as MotivoBlacklist[]
+const API = '/api/v1/recruiting'
+/** Máximo que acepta el backend por página. */
+const POR_PAGINA = 100
+
+interface PaginaBlacklist {
+  items: BlacklistItemApi[]
+  total_paginas: number
 }
 
-/**
- * Contrato de acceso a datos de Blacklist. Desde esta pantalla solo se consulta el listado y se
- * reactiva una persona (se la quita de Blacklist); las altas y modificaciones se hacen desde
- * otras pantallas (principalmente la ficha del candidato).
- *
- * La pantalla solo conoce esta interfaz: cuando exista el endpoint real se agrega una
- * implementacion HTTP (via el proxy /api/v1 de Flask) y se cambia la exportacion de abajo,
- * sin tocar los componentes.
- */
-export interface BlacklistRepository {
-  listar(): Promise<PersonaBlacklist[]>
-  reactivar(id: string): Promise<void>
-}
-
-/** Clave de localStorage con los ids de las personas reactivadas en la demostracion. */
-export const CLAVE_REACTIVADAS_DEMO = 'dicsys.blacklist.demo.reactivadas'
-
-function leerReactivadas(): Set<string> {
+async function pedir<T>(ruta: string, opciones: RequestInit, porDefecto: string): Promise<T> {
+  let respuesta: Response
   try {
-    const valor: unknown = JSON.parse(localStorage.getItem(CLAVE_REACTIVADAS_DEMO) ?? '[]')
-    return new Set(Array.isArray(valor) ? valor.filter((id): id is string => typeof id === 'string') : [])
+    respuesta = await fetch(ruta, { ...opciones, headers: { Accept: 'application/json', ...opciones.headers } })
   } catch {
-    return new Set()
+    throw new ErrorApi('Error de conexión con el servidor. Reintentá en unos momentos.', 0)
+  }
+  irAlLoginSiSesionVencida(respuesta.status)
+  let cuerpo: unknown = null
+  try {
+    cuerpo = await respuesta.json()
+  } catch {
+    // cuerpo vacío o que no es JSON
+  }
+  if (!respuesta.ok) {
+    const detalle = (cuerpo as { detail?: unknown } | null)?.detail
+    throw new ErrorApi(typeof detalle === 'string' && detalle ? detalle : porDefecto, respuesta.status)
+  }
+  return cuerpo as T
+}
+
+/** Catálogo de motivos (tabla recruiting_motivos_blacklist). No hay textos fijos. */
+export function listarMotivos(): Promise<MotivoBlacklist[]> {
+  return pedir<MotivoBlacklist[]>(`${API}/blacklist/motivos`, {}, 'No se pudieron cargar los motivos.')
+}
+
+/**
+ * Todas las personas en Blacklist. La búsqueda, el filtro por motivo y la paginación de la grilla se resuelven en el
+ * navegador (como hasta ahora), así que se traen todas las páginas del backend.
+ */
+async function listar(): Promise<PersonaBlacklist[]> {
+  const personas: PersonaBlacklist[] = []
+  for (let pagina = 1; ; pagina++) {
+    const datos = await pedir<PaginaBlacklist>(
+      `${API}/blacklist?pagina=${pagina}&por_pagina=${POR_PAGINA}`,
+      {},
+      'No se pudo cargar la Blacklist.',
+    )
+    personas.push(...datos.items.map((item) => personaDesdeApi(item)))
+    if (pagina >= datos.total_paginas) return personas
   }
 }
 
-/**
- * Implementacion de DEMOSTRACION: datos ficticios, sin llamar al backend.
- * Las reactivaciones se guardan en el localStorage de este navegador, por lo que se mantienen
- * al recargar o volver a entrar. Para restaurar el listado completo, borrar esa clave.
- */
-const repositorioDemo: BlacklistRepository = {
-  listar() {
-    const reactivadas = leerReactivadas()
-    const vigentes = PERSONAS_DEMO.filter((p) => !reactivadas.has(p.id)).map((p) => ({ ...p }))
-    return new Promise((resolver) => window.setTimeout(() => resolver(vigentes), 350))
-  },
-  reactivar(id) {
-    try {
-      localStorage.setItem(CLAVE_REACTIVADAS_DEMO, JSON.stringify([...leerReactivadas().add(id)]))
-      return Promise.resolve()
-    } catch {
-      return Promise.reject(new Error('No se pudo guardar la reactivación en este navegador.'))
-    }
-  },
+async function reactivar(id: string): Promise<void> {
+  await pedir<unknown>(
+    `${API}/candidatos/${encodeURIComponent(id)}/blacklist`,
+    { method: 'DELETE' },
+    'No se pudo quitar a la persona de la Blacklist.',
+  )
 }
 
-export const blacklistRepository: BlacklistRepository = repositorioDemo
+export const blacklistRepository = { listar, reactivar }

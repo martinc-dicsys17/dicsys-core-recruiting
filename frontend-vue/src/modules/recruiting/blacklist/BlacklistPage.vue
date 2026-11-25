@@ -57,7 +57,7 @@ const filtradas = computed(() => {
       (!filtroMotivo.value || filtroMotivo.value === TODOS || p.motivo === filtroMotivo.value) &&
       (!termino ||
         normalizarTexto(
-          `${p.nombre} ${p.apellido} ${p.documento} ${p.email} ${p.observacion}`,
+          `${p.nombre} ${p.apellido} ${p.documento} ${p.email}`,
         ).includes(termino) ||
         coincidePorDigitos(termino, p.documento, p.telefono)),
   )

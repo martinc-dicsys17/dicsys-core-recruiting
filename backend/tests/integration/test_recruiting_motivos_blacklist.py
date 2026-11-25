@@ -1,5 +1,5 @@
-"""Catálogo de motivos de Blacklist (GET /api/v1/recruiting/blacklist/motivos): mismo permiso que los motivos de
-descarte (ítem gestion_busquedas), lectura desde la base y orden de carga."""
+"""Catálogo de motivos de Blacklist (GET /api/v1/recruiting/blacklist/motivos): alcanza con el ítem gestion_busquedas
+o candidatos (el combo de la ficha), lectura desde la base y orden de carga."""
 
 import uuid
 
@@ -47,11 +47,16 @@ def test_sin_token_responde_401(client):
     assert client.get(URL).status_code == 401
 
 
-def test_sin_el_item_gestion_busquedas_responde_403(client, data_factory, empresa):
+def test_sin_gestion_busquedas_ni_candidatos_responde_403(client, data_factory, empresa):
+    usuario = _usuario_con_permisos(data_factory, empresa, ["recruiting", "recruiting.oportunidades"])
+    assert client.get(URL, headers=auth_headers(usuario, empresa)).status_code == 403
+
+
+def test_con_el_item_candidatos_alcanza_para_el_combo_de_la_ficha(client, data_factory, empresa, motivos):
     usuario = _usuario_con_permisos(data_factory, empresa, ["recruiting", "recruiting.candidatos"])
     headers = auth_headers(usuario, empresa)
-    assert client.get(URL_DESCARTE, headers=headers).status_code == 403  # igual que los motivos de descarte
-    assert client.get(URL, headers=headers).status_code == 403
+    assert client.get(URL_DESCARTE, headers=headers).status_code == 403  # los de descarte siguen siendo del Pipeline
+    assert client.get(URL, headers=headers).status_code == 200
 
 
 def test_devuelve_los_seis_motivos_en_orden_con_id(client, data_factory, empresa, motivos):

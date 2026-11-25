@@ -43,9 +43,12 @@ export function proximaConsulta(page: Page): Promise<URLSearchParams> {
     .then((r) => new URL(r.url()).searchParams)
 }
 
-/** Cantidad de candidatos activos (no dados de baja) en la base E2E que cumplen la condición SQL. */
+/** Candidatos que muestra la grilla en la base E2E (activos, no dados de baja y fuera de Blacklist) que cumplen la
+ * condición SQL. */
 export function contarEnBase(condicion = 'true'): number {
-  const [fila] = sql(`select count(*) from recruiting_candidatos where activo and deleted_at is null and (${condicion})`)
+  const [fila] = sql(
+    `select count(*) from recruiting_candidatos where activo and deleted_at is null and not is_blacklist and (${condicion})`,
+  )
   return Number(fila?.[0])
 }
 

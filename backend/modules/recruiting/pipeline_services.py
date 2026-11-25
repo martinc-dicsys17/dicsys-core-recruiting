@@ -197,7 +197,8 @@ class PipelineService:
         current_user: Optional[Usuario] = None,
         alcance: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """Candidatos vigentes de la búsqueda por etapa, con la misma visibilidad que la tabla del Pipeline."""
+        """Candidatos vigentes de la búsqueda por etapa, con la misma visibilidad que la tabla del Pipeline (sin los que
+        están en Blacklist)."""
         solicitud = OportunidadService.get_by_id(db, empresa_id, oportunidad_id, current_user=current_user)
         query = (
             db.query(GestionBusqueda.etapa_actual, func.count(GestionBusqueda.id))
@@ -208,6 +209,8 @@ class PipelineService:
                 GestionBusqueda.activo.is_(True),
                 GestionBusqueda.deleted_at.is_(None),
                 Candidato.deleted_at.is_(None),
+                # Los bloqueados no cuentan en el embudo operativo (su gestión queda intacta)
+                Candidato.is_blacklist.is_(False),
             )
         )
         query = CandidatosDeBusquedaService._filtro_visibilidad(query, db, empresa_id, current_user)
@@ -236,7 +239,7 @@ class PipelineService:
             raise HTTPException(status_code=404, detail="Columna de pipeline no encontrada")
         solicitud = OportunidadService.get_by_id(db, empresa_id, oportunidad_id, current_user=current_user)
         candidatos = CandidatosDeBusquedaService.listar(
-            db, empresa_id, oportunidad_id, current_user, alcance=alcance
+            db, empresa_id, oportunidad_id, current_user, alcance=alcance, sin_blacklist=True
         )
         reclutador = " ".join((solicitud.recruiter_nombre or "").split()) or None
 
@@ -285,7 +288,7 @@ class PipelineService:
         alcance: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Vista global: una fila por búsqueda visible con la cantidad de candidatos distintos por columna, sin los
-        descartados."""
+        descartados ni los que están en Blacklist."""
         busquedas = OportunidadService.consulta(db, empresa_id, estado=estado, current_user=current_user).all()
 
         clave_por_etapa = {
@@ -309,6 +312,7 @@ class PipelineService:
                     GestionBusqueda.activo.is_(True),
                     GestionBusqueda.deleted_at.is_(None),
                     Candidato.deleted_at.is_(None),
+                    Candidato.is_blacklist.is_(False),
                 )
             )
             query = CandidatosDeBusquedaService._filtro_visibilidad(query, db, empresa_id, current_user)
@@ -523,6 +527,7 @@ class PipelineService:
         - De Entrevista RRHH a Entrevista Líder Dicsys la pretensión salarial bruta es obligatoria.
         - Cada cambio deja su fila en recruiting_historial_pipeline.
         - Llegar a Ingreso cierra la búsqueda como Ganada en la misma transacción; una Ganada no admite más movimientos.
+        - Un candidato en Blacklist no se mueve, descarta ni reingresa (409); su gestión queda como estaba.
         """
         OportunidadService.exigir_no_externo(
             db, empresa_id, current_user, "Los usuarios del grupo EXTERNOS no pueden mover de etapa ni descartar candidatos"
@@ -530,6 +535,10 @@ class PipelineService:
         solicitud = OportunidadService.get_by_id(db, empresa_id, oportunidad_id, current_user=current_user)
         OportunidadService.validar_no_ganada(solicitud)
         candidato = CandidatoService.validar_operable(db, empresa_id, str(candidato_id), current_user=current_user)
+        # Mover, descartar y reingresar pasan todos por acá
+        CandidatoService.exigir_fuera_de_blacklist(
+            candidato, "No se puede mover este candidato en el pipeline porque está en Blacklist"
+        )
 
         registro = (
             db.query(GestionBusqueda)
@@ -1156,6 +1165,9 @@ class PostulacionService:
             db, empresa_id, current_user, "Los usuarios del grupo EXTERNOS no tienen acceso a Smart Matching"
         )
         candidato = CandidatoService.get_by_id(db, empresa_id, str(candidato_id), current_user=current_user)
+        # Un candidato en Blacklist no recibe ofertas de búsquedas (al reactivarlo vuelve a recibirlas)
+        if candidato.is_blacklist:
+            return []
         config = db.query(RecrutingConfig).filter(RecrutingConfig.empresa_id == empresa_id).first()
         minimo = config.match_minimo_porcentaje if config else 50
 
@@ -1556,6 +1568,12 @@ class CandidatoDuplicadoService:
         candidato = caso.candidato
         usuario = getattr(current_user, "email", None)
         if accion == "actualizar":
+            # Bloqueado después de derivarse el caso: no se reemplazan su CV ni sus datos (se puede «conservar»)
+            if candidato.is_blacklist:
+                raise HTTPException(
+                    status_code=409,
+                    detail="El candidato está en Blacklist: no se puede actualizar su CV. Elegí «Conservar».",
+                )
             if not caso.archivo_temp_key:
                 raise HTTPException(status_code=409, detail="El CV nuevo ya no está disponible")
             try:

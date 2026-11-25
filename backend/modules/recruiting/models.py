@@ -66,6 +66,10 @@ class Candidato(Base):
     # Blacklist: situación vigente y fecha del último movimiento (ingreso o salida), no solo la del ingreso
     is_blacklist = Column(Boolean, nullable=False, default=False, server_default=text("false"))
     blacklist_date = Column(DateTime, nullable=True)
+    # Motivo del catálogo; NULL si nunca fue bloqueado. RESTRICT: un motivo en uso no se puede borrar
+    motivo_blacklist_id = Column(
+        Integer, ForeignKey("recruiting_motivos_blacklist.id", ondelete="RESTRICT"), nullable=True
+    )
 
     # Ownership / Alcance de visibilidad
     creador_id = Column(UUID(as_uuid=True), ForeignKey("core_usuarios.id"), nullable=True, index=True)
@@ -80,6 +84,10 @@ class Candidato(Base):
     # Relación con empresa tenant y creador
     empresa_rel = relationship("Empresa", foreign_keys=[empresa_id], lazy="noload")
     creador_rel = relationship("Usuario", foreign_keys=[creador_id], lazy="noload")
+    # Descripción del motivo para las respuestas; selectin: una sola consulta por página y ninguna si no hay motivos
+    motivo_blacklist_rel = relationship(
+        "RecruitingMotivoBlacklist", foreign_keys=[motivo_blacklist_id], lazy="selectin"
+    )
 
     __table_args__ = (
         Index("idx_recruiting_candidatos_empresa_email", "empresa_id", "email"),

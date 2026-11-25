@@ -143,3 +143,60 @@ export function ubicacionSegunCatalogo(d: CandidatoDetalle, provincias: Provinci
 export function mostrarUbicacionRegistrada(d: CandidatoDetalle, segunCatalogo: string): boolean {
   return Boolean(d.ubicacion) && claveUbicacion(d.ubicacion) !== claveUbicacion(segunCatalogo)
 }
+
+/**
+ * Fecha y hora del último movimiento de Blacklist (UTC sin zona en el backend) en hora local: «25/11/2026 14:30».
+ * `zona` solo para las pruebas; en la pantalla se usa la del navegador.
+ */
+export function formatoFechaBlacklist(utc: string | null | undefined, zona?: string): string {
+  if (!utc) return ''
+  const fecha = new Date(/[zZ]|[+-]\d{2}:?\d{2}$/.test(utc) ? utc : `${utc}Z`)
+  if (Number.isNaN(fecha.getTime())) return ''
+  return new Intl.DateTimeFormat('es-AR', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+    timeZone: zona,
+  })
+    .format(fecha)
+    .replace(',', '')
+}
+
+/** El motivo elegido en el modal es válido para confirmar: un id del catálogo cargado. */
+export function motivoBlacklistValido(motivoId: number | null, motivos: { id: number }[] | undefined): boolean {
+  return motivoId !== null && (motivos ?? []).some((m) => m.id === motivoId)
+}
+
+/** Aviso que la grilla muestra al volver después de agregar un candidato a la Blacklist (?aviso=blacklist). */
+export const AVISO_BLACKLIST = 'blacklist'
+
+/**
+ * Grilla de Candidatos a la que se vuelve después de agregar al candidato a la Blacklist, con los filtros y la página
+ * que tenía: la de `?volver=` si apunta a la grilla, o si no la de la página anterior (el referente, cuando se entró a
+ * la ficha desde la grilla); si ninguna es la grilla, la grilla general. Suma `aviso=blacklist` para que la grilla
+ * muestre la notificación de éxito. Devuelve la ruta de la SPA (sin /v2).
+ */
+export function destinoGrillaTrasBloqueo(volver: unknown, referente: string, origen: string): string {
+  const candidatos = [typeof volver === 'string' ? volver : '', referente]
+  let parametros = new URLSearchParams()
+  for (const candidato of candidatos) {
+    if (!candidato) continue
+    let url: URL
+    try {
+      url = new URL(candidato, origen)
+    } catch {
+      continue
+    }
+    const ruta = url.pathname.replace(/^\/v2(?=\/)/, '').replace(/\/+$/, '')
+    if (url.origin === new URL(origen).origin && ruta === '/recruiting/candidatos') {
+      parametros = url.searchParams
+      break
+    }
+  }
+  parametros.delete('accion')
+  parametros.set('aviso', AVISO_BLACKLIST)
+  return `/recruiting/candidatos?${parametros.toString()}`
+}

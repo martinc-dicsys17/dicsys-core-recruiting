@@ -1,7 +1,6 @@
 /**
- * Modelo PROVISORIO de la pantalla Blacklist (personas no entrevistables).
- * El catálogo de motivos ya viene del backend; las personas todavía no tienen tabla ni endpoint:
- * sus campos son una propuesta a confirmar antes de definir el modelo real.
+ * Modelo de la pantalla Blacklist (personas no entrevistables): candidatos con is_blacklist = true.
+ * Refleja BlacklistItem (backend/modules/recruiting/schemas.py), adaptado a los nombres de la pantalla.
  */
 
 /** Motivo del catálogo (GET /recruiting/blacklist/motivos). */
@@ -10,7 +9,23 @@ export interface MotivoBlacklist {
   motivo: string
 }
 
+/** Un candidato de GET /recruiting/blacklist, tal como lo devuelve el backend. */
+export interface BlacklistItemApi {
+  id: string
+  codigo: string | null
+  nombre: string
+  apellido: string
+  dni: string | null
+  email: string
+  telefono: string | null
+  motivo_blacklist_id: number | null
+  motivo_blacklist: string | null
+  /** Fecha y hora UTC del ingreso, sin zona (AAAA-MM-DDTHH:MM:SS). */
+  blacklist_date: string | null
+}
+
 export interface PersonaBlacklist {
+  /** Id del candidato. */
   id: string
   nombre: string
   apellido: string
@@ -19,9 +34,7 @@ export interface PersonaBlacklist {
   telefono: string
   /** Texto del motivo, tal cual figura en el catálogo. */
   motivo: string
-  /** Descripción detallada escrita por el reclutador al incorporar a la persona. */
-  observacion: string
-  registradoPor: string
-  /** Fecha ISO (AAAA-MM-DD). */
+  motivoId: number | null
+  /** Fecha local del ingreso (AAAA-MM-DD). */
   fechaAlta: string
 }

@@ -219,6 +219,7 @@ class ManagerDashboardService:
                 Solicitud.cliente,
                 Candidato.nombre,
                 Candidato.apellido,
+                Candidato.is_blacklist,
             )
             .select_from(GestionBusqueda)
             .join(Solicitud, Solicitud.id == GestionBusqueda.oportunidad_id)
@@ -289,7 +290,8 @@ class ManagerDashboardService:
 
         referencia = p.fecha_cambio_etapa or (movimientos[-1][2] if movimientos else None) or p.created_at
         sin_movimiento = max(0, int((ahora - referencia).total_seconds() // 86400)) if referencia else 0
-        abierta = not descartado and actual != S.ETAPA_CONTRATADO
+        # Un candidato en Blacklist no es una postulación abierta: no figura como estancado (el resto es historial)
+        abierta = not descartado and actual != S.ETAPA_CONTRATADO and not getattr(p, "is_blacklist", False)
         return {
             "externo_id": p.externo_id,
             "oportunidad_id": p.oportunidad_id,
