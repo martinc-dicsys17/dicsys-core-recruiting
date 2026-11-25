@@ -9,6 +9,7 @@ export const claveBusqueda = (id: string) => ['recruiting', 'busqueda-detalle', 
 
 const SIN_PERMISOS: PermisosBusquedas = {
   puede_crear_busquedas: false,
+  puede_editar_busquedas: false,
   puede_eliminar_busquedas: false,
   puede_ver_lider_tipo_fecha_busqueda: false,
   puede_ver_smart_matching: false,
@@ -45,6 +46,8 @@ export function useBusquedaDetalle(id: Ref<string>, editando: Ref<boolean>) {
 
   // Búsqueda Ganada = cerrada: se muestra para consulta, sin acciones que modifiquen el proceso.
   const ganada = computed(() => String(oportunidad.data.value?.estado ?? '').trim().toLowerCase() === 'ganada')
+  // Editar: con el permiso del backend (el grupo EXTERNOS no lo tiene) y una búsqueda que no esté Ganada.
+  const puedeEditar = computed(() => permisosListos.value && permisos.value.puede_editar_busquedas && !ganada.value)
   const veSmartMatching = computed(() => permisos.value.puede_ver_smart_matching && !ganada.value)
   const puedeAsignarReclutador = computed(() => permisos.value.puede_asignar_reclutador && !ganada.value)
   const puedeAdministrarExternos = computed(() => permisos.value.puede_administrar_externos && !ganada.value)
@@ -113,6 +116,7 @@ export function useBusquedaDetalle(id: Ref<string>, editando: Ref<boolean>) {
     permisos,
     permisosListos,
     ganada,
+    puedeEditar,
     veSmartMatching,
     puedeAsignarReclutador,
     puedeAdministrarExternos,

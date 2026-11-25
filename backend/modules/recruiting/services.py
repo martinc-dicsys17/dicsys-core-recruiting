@@ -1378,6 +1378,10 @@ class CandidatoService:
                 existente.estado = estado
             if datos.fuente is not None:
                 existente.fuente = (datos.fuente or "Portal Propio").strip()
+            if datos.disponibilidad is not None:
+                existente.disponibilidad = datos.disponibilidad
+            if datos.observaciones is not None:
+                existente.observaciones = datos.observaciones
             existente.updated_at = utc_now()
             existente.updated_by = usuario
 
@@ -1416,6 +1420,8 @@ class CandidatoService:
             moneda_pretension=moneda_pretension_nueva,
             estado=estado,
             fuente=(datos.fuente or "Portal Propio").strip(),
+            disponibilidad=datos.disponibilidad,
+            observaciones=datos.observaciones,
             creador_id=creador_id,
             updated_by=usuario,
         )
@@ -1510,6 +1516,11 @@ class CandidatoService:
                 candidato.estado = est
         if datos.fuente is not None:
             candidato.fuente = datos.fuente.strip() or None
+        # Disponibilidad y observaciones: un null explícito las vacía; si no llegan, no cambian
+        if "disponibilidad" in datos.model_fields_set:
+            candidato.disponibilidad = datos.disponibilidad
+        if "observaciones" in datos.model_fields_set:
+            candidato.observaciones = datos.observaciones
 
         candidato.updated_at = utc_now()
         candidato.updated_by = usuario
@@ -5241,6 +5252,7 @@ class OportunidadService:
         no_externo = not usuario_es_grupo_externos(db, current_user, empresa_id)
         return {
             "puede_crear_busquedas": no_externo,
+            "puede_editar_busquedas": no_externo,
             "puede_eliminar_busquedas": no_externo,
             "puede_ver_lider_tipo_fecha_busqueda": no_externo,
             "puede_ver_smart_matching": no_externo,
@@ -5517,9 +5529,13 @@ class OportunidadService:
         usuario: Optional[str] = None,
         current_user: Optional[Usuario] = None,
     ) -> Solicitud:
-        """Edita una búsqueda (409 si está Ganada). El reclutador solo cambia con permiso de asignación y nunca se
-        borra por esta vía (para eso está desasignar); la fecha de asignación la fija el backend."""
+        """Edita una búsqueda (409 si está Ganada). El grupo EXTERNOS solo la consulta: no edita ningún dato (403). El
+        reclutador solo cambia con permiso de asignación y nunca se borra por esta vía (para eso está desasignar); la
+        fecha de asignación la fija el backend."""
         solicitud = OportunidadService.get_by_id(db, empresa_id, id, current_user=current_user)
+        OportunidadService.exigir_no_externo(
+            db, empresa_id, current_user, "Los usuarios del grupo EXTERNOS no pueden editar búsquedas"
+        )
         OportunidadService.validar_no_ganada(solicitud)
 
         cambios = datos.model_dump(exclude_unset=True)

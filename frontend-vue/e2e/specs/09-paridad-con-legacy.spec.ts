@@ -26,7 +26,8 @@ test.describe('Nuevo Candidato', () => {
     await expect(page.getByTestId('skills-elegidas').getByText('Docker')).toHaveCount(1)
   })
 
-  test('Disponibilidad (Inmediata) y Observaciones se muestran y no viajan en el alta', async ({ page, monitor }) => {
+  // Antes (como el legacy) no viajaban y se perdían; desde la revisión 0010 se guardan (la persistencia la cubre el 18).
+  test('Disponibilidad (Inmediata) y Observaciones se muestran y viajan en el alta', async ({ page, monitor }) => {
     await page.goto('/recruiting/candidatos/nuevo')
     await expect(page.locator('#disponibilidad')).toHaveText('Inmediata')
     await page.locator('#disponibilidad').click()
@@ -39,10 +40,8 @@ test.describe('Nuevo Candidato', () => {
     await page.locator('#telefono').fill('3515550000')
     await page.getByTestId('guardar').click()
     await expect.poll(() => monitor.mutacionesDe(/POST \/api\/v1\/recruiting\/candidatos$/).length).toBe(1)
-    const cuerpo = monitor.mutacionesDe(/POST \/api\/v1\/recruiting\/candidatos$/)[0]!.cuerpo ?? ''
-    expect(cuerpo).not.toContain('disponibilidad')
-    expect(cuerpo).not.toContain('observaciones')
-    expect(cuerpo).toContain('Semi Senior')
+    const cuerpo = JSON.parse(monitor.mutacionesDe(/POST \/api\/v1\/recruiting\/candidatos$/)[0]!.cuerpo ?? '{}') as Record<string, unknown>
+    expect(cuerpo).toMatchObject({ disponibilidad: '1 mes', observaciones: 'nota interna', seniority: 'Semi Senior' })
   })
 })
 

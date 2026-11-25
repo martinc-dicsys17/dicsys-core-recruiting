@@ -31,6 +31,8 @@ export interface Oportunidad {
 
 export interface PermisosBusquedas {
   puede_crear_busquedas: boolean
+  /** Editar los datos de la búsqueda (el grupo EXTERNOS solo la consulta). */
+  puede_editar_busquedas: boolean
   puede_eliminar_busquedas: boolean
   puede_ver_lider_tipo_fecha_busqueda: boolean
   puede_ver_smart_matching: boolean

@@ -131,5 +131,7 @@ export function armarAlta(f: FormularioCandidato): CandidatoCreate {
     moneda_pretension: 'ARS',
     estado: 'Activo',
     fuente: 'Portal Propio',
+    disponibilidad: vacioANulo(f.disponibilidad),
+    observaciones: vacioANulo(f.observaciones),
   }
 }

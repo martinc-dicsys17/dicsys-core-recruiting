@@ -217,6 +217,29 @@ def test_el_alta_reenvia_el_cuerpo_normalizado_al_backend(frontend_client, fake_
     assert enviado["fecha_nacimiento"] == "1990-12-25"
     assert (enviado["provincia_id"], enviado["ciudad_id"]) == (1, None)
     assert enviado["headline"] == "Backend Developer"
+    # Sin disponibilidad ni observaciones viajan vacías (el backend las deja en NULL)
+    assert (enviado["disponibilidad"], enviado["observaciones"]) == (None, None)
+
+
+def test_el_alta_reenvia_disponibilidad_y_observaciones(frontend_client, fake_api):
+    """El alta legacy (JSON y formulario clásico) ya no descarta Disponibilidad ni Observaciones (revisión 0010)."""
+    _sesion(frontend_client, fake_api, "recruiting", "recruiting.candidatos")
+    fake_api.respond("POST", "/recruiting/candidatos", ANA, 201)
+
+    frontend_client.post(
+        "/recruiting/candidatos",
+        json={"nombre": "Ana", "apellido": "Perez", "email": "ana@example.com", "disponibilidad": "1 mes", "observaciones": " Nota "},
+    )
+    enviado = _llamada(fake_api, "/recruiting/candidatos")["data"]
+    assert (enviado["disponibilidad"], enviado["observaciones"]) == ("1 mes", "Nota")
+
+    fake_api.calls.clear()
+    frontend_client.post(
+        "/recruiting/candidatos",
+        data={"nombre": "Ana Perez", "email": "ana@example.com", "disponibilidad": "A convenir", "observaciones": "Otra"},
+    )
+    enviado = _llamada(fake_api, "/recruiting/candidatos")["data"]
+    assert (enviado["disponibilidad"], enviado["observaciones"]) == ("A convenir", "Otra")
 
 
 def test_el_alta_devuelve_el_detalle_del_backend_cuando_falla(frontend_client, fake_api):

@@ -264,6 +264,10 @@ def _telefono_limpio(valor: Optional[str]) -> Optional[str]:
     return limpio or None
 
 
+# Opciones de «Disponibilidad» del alta y la edición de un candidato (valor guardado, sin tildes)
+DISPONIBILIDADES_CANDIDATO = ("Inmediata", "2 semanas", "1 mes", "A convenir")
+
+
 class CandidatoBase(BaseModel):
     """Campos que comparten el alta y la edición de un candidato."""
 
@@ -281,6 +285,8 @@ class CandidatoBase(BaseModel):
     pretension_salarial: Optional[Decimal] = Field(None, ge=0)
     moneda: Optional[str] = Field(None, max_length=10)
     moneda_pretension: Optional[str] = Field(None, max_length=10)
+    disponibilidad: Optional[str] = Field(None, max_length=50, description="Inmediata, 2 semanas, 1 mes o A convenir")
+    observaciones: Optional[str] = Field(None, max_length=2000)
 
     @field_validator("fecha_nacimiento", mode="before")
     @classmethod
@@ -291,6 +297,22 @@ class CandidatoBase(BaseModel):
     @classmethod
     def _validar_telefono(cls, valor: Optional[str]) -> Optional[str]:
         return _telefono_limpio(valor)
+
+    @field_validator("disponibilidad")
+    @classmethod
+    def _validar_disponibilidad(cls, valor: Optional[str]) -> Optional[str]:
+        limpio = " ".join((valor or "").split())
+        if not limpio:
+            return None
+        for opcion in DISPONIBILIDADES_CANDIDATO:
+            if limpio.casefold() == opcion.casefold():
+                return opcion
+        raise ValueError("La disponibilidad debe ser «Inmediata», «2 semanas», «1 mes» o «A convenir»")
+
+    @field_validator("observaciones")
+    @classmethod
+    def _limpiar_observaciones(cls, valor: Optional[str]) -> Optional[str]:
+        return (valor or "").strip() or None
 
 
 class CandidatoCreate(CandidatoBase):
@@ -345,6 +367,8 @@ class CandidatoResponse(BaseModel):
     pretension_salarial: Optional[float] = None
     moneda: Optional[str] = "ARS"
     moneda_pretension: Optional[str] = "ARS"
+    disponibilidad: Optional[str] = None
+    observaciones: Optional[str] = None
     estado: str
     activo: bool = True
     fuente: Optional[str] = "Portal Propio"
@@ -385,6 +409,8 @@ class CandidatoResponse(BaseModel):
             pretension_salarial=float(obj.pretension_salarial) if obj.pretension_salarial is not None else None,
             moneda=moneda,
             moneda_pretension=moneda,
+            disponibilidad=getattr(obj, "disponibilidad", None),
+            observaciones=getattr(obj, "observaciones", None),
             estado=obj.estado,
             activo=bool(obj.activo) and obj.deleted_at is None,
             fuente=obj.fuente,
@@ -832,6 +858,7 @@ class PermisosBusquedas(BaseModel):
     """Acciones de Búsquedas que la interfaz muestra u oculta; el backend las valida igual en cada endpoint."""
 
     puede_crear_busquedas: bool
+    puede_editar_busquedas: bool
     puede_eliminar_busquedas: bool
     puede_ver_lider_tipo_fecha_busqueda: bool
     puede_ver_smart_matching: bool

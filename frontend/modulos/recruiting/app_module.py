@@ -375,6 +375,9 @@ def _payload_de_candidato(body):
         "moneda_pretension": (body.get("moneda_pretension") or "ARS").strip().upper(),
         "estado": (body.get("estado") or "Activo").strip(),
         "fuente": (body.get("fuente") or "Portal Propio").strip(),
+        # Se guardan desde la revisión 0010 (antes se descartaban); vacíos no se envían con valor
+        "disponibilidad": (body.get("disponibilidad") or "").strip() or None,
+        "observaciones": (body.get("observaciones") or "").strip() or None,
     }
 
 

@@ -150,6 +150,7 @@ def test_permisos_del_reclutador_y_del_externo(client, reclutador, externo, empr
     interno = client.get(f"{URL}/permisos", headers=auth_headers(reclutador, empresa)).json()
     assert interno == {
         "puede_crear_busquedas": True,
+        "puede_editar_busquedas": True,
         "puede_eliminar_busquedas": True,
         "puede_ver_lider_tipo_fecha_busqueda": True,
         "puede_ver_smart_matching": True,
@@ -454,12 +455,42 @@ def test_editar_sin_cambiar_el_reclutador_no_toca_la_asignacion(client, admin, e
     assert cuerpo["recruiter_nombre"] == "Ana" and cuerpo["fecha_asignacion"] is None
 
 
-def test_el_externo_no_cancela_una_busqueda_pero_si_edita_otros_datos(client, externo, empresa, busqueda):
-    asignada = busqueda(empresa, externo=externo)
-    headers = auth_headers(externo, empresa)
-    cancelar = client.put(f"{URL}/{asignada.id}", headers=headers, json={"estado": "Cancelada"})
-    assert cancelar.status_code == 403
-    assert client.put(f"{URL}/{asignada.id}", headers=headers, json={"rango": "x"}).status_code == 200
+@pytest.mark.parametrize(
+    "cambios",
+    [
+        {"estado": "Cancelada"},
+        {"descripcion": "Cambio del externo"},
+        {"skills_deseadas": ["Go"]},
+        {"rango": "x"},
+        {"titulo": "Otro titulo"},
+    ],
+)
+def test_el_externo_no_edita_su_busqueda_asignada(client, externo, empresa, busqueda, db_session, cambios):
+    asignada = busqueda(empresa, externo=externo, descripcion="Original")
+    respuesta = client.put(f"{URL}/{asignada.id}", headers=auth_headers(externo, empresa), json=cambios)
+    assert respuesta.status_code == 403
+    assert "EXTERNOS" in respuesta.json()["detail"]
+    db_session.refresh(asignada)
+    assert (asignada.descripcion, asignada.estado, asignada.rango) == ("Original", "Abierta", None)
+    # La consulta sigue habilitada
+    assert client.get(f"{URL}/{asignada.id}", headers=auth_headers(externo, empresa)).status_code == 200
+
+
+def test_el_externo_no_edita_una_busqueda_que_no_tiene_asignada(client, externo, empresa, busqueda):
+    ajena = busqueda(empresa)
+    assert client.put(f"{URL}/{ajena.id}", headers=auth_headers(externo, empresa), json={"rango": "x"}).status_code == 403
+
+
+def test_reclutador_y_admin_siguen_editando_descripcion_y_skills(client, reclutador, admin, empresa, busqueda):
+    for usuario in (reclutador, admin):
+        guardada = busqueda(empresa)
+        cuerpo = client.put(
+            f"{URL}/{guardada.id}",
+            headers=auth_headers(usuario, empresa),
+            json={"descripcion": "Nueva descripcion", "skills_deseadas": ["Go", "Rust"]},
+        )
+        assert cuerpo.status_code == 200
+        assert (cuerpo.json()["descripcion"], cuerpo.json()["skills_deseadas"]) == ("Nueva descripcion", ["Go", "Rust"])
 
 
 def test_cancelar_cambia_el_estado_y_no_elimina(client, reclutador, empresa, busqueda, db_session):

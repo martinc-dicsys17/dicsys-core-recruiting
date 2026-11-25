@@ -42,6 +42,8 @@ export interface CandidatoCreate {
   moneda_pretension: string
   estado: string
   fuente: string
+  disponibilidad: string | null
+  observaciones: string | null
 }
 
 /** Lo que la pantalla necesita del candidato creado. */
@@ -67,4 +69,6 @@ export interface FormularioCandidato {
   modalidad: string
   skills: string[]
   habilidades: string[]
+  disponibilidad: string
+  observaciones: string
 }

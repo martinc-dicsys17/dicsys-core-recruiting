@@ -54,10 +54,10 @@ const form = reactive<FormularioCandidato>({
   modalidad: 'Remoto',
   skills: [],
   habilidades: [],
+  // Se guardan con el alta (recruiting_candidatos.disponibilidad y .observaciones, revisión 0010)
+  disponibilidad: 'Inmediata',
+  observaciones: '',
 })
-// Disponibilidad y Observaciones se muestran como en la pantalla anterior, que tampoco las enviaba al guardar.
-const disponibilidad = ref('Inmediata')
-const observaciones = ref('')
 const cv = ref<File | null>(null)
 
 const provinciaId = computed(() => form.provincia_id)
@@ -366,7 +366,7 @@ const CLASE_ERROR = 'mt-1 text-xs font-medium text-red-600'
               <div class="md:col-span-2">
                 <label for="disponibilidad" :class="CLASE_ETIQUETA">Disponibilidad</label>
                 <Select
-                  v-model="disponibilidad"
+                  v-model="form.disponibilidad"
                   input-id="disponibilidad"
                   :options="DISPONIBILIDADES"
                   option-label="texto"
@@ -378,8 +378,9 @@ const CLASE_ERROR = 'mt-1 text-xs font-medium text-red-600'
                 <label for="observaciones" :class="CLASE_ETIQUETA">Observaciones</label>
                 <Textarea
                   id="observaciones"
-                  v-model="observaciones"
+                  v-model="form.observaciones"
                   rows="3"
+                  maxlength="2000"
                   fluid
                   class="resize-none"
                   placeholder="Notas internas, comentarios de contacto o feedback preliminar..."

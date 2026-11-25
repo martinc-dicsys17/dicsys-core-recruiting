@@ -51,6 +51,10 @@ individual (con modal de comparación si el email ya existe con otro CV), carga 
 - **Ubicación**: provincia y ciudad salen del catálogo; la ciudad debe ser de la provincia elegida y arma el texto
   `Ciudad, Provincia`.
 - **Datos nuevos sin tildes** (provincias, ciudades, localidades detectadas en un CV).
+- **Disponibilidad y observaciones** (revisión 0010, `recruiting_candidatos.disponibilidad` y `.observaciones`, nulas):
+  se guardan en el alta y la edición. Disponibilidad: «Inmediata», «2 semanas», «1 mes» o «A convenir» (422 con otro
+  valor); observaciones hasta 2000 caracteres. En la edición un `null` explícito las vacía y si no llegan no cambian.
+  Los candidatos anteriores las tienen vacías y la ficha los muestra como «Inmediata» y sin observaciones.
 - **CV**: se guardan en `recruiting/cv/…` del storage; los archivos de un lote se archivan en
   `cv_procesados_ok`, `cv_errores` y `cv_duplicados` (carpeta `CV_STORAGE_DIR`, `/data/cv`, volumen `./data/cv`), y cada carga queda en `recruiting_historial_cargas_cv`.
 
@@ -147,8 +151,10 @@ Lo que sigue en Flask, y por qué:
 
 - **Empresa activa del JWT**: una búsqueda de otra empresa responde 404.
 - **Visibilidad**: todos los usuarios con el ítem ven todas las búsquedas; el grupo EXTERNOS solo las que tiene
-  asignadas (`externo_id`, 403 al abrir otra) y solo las de tipo Efectiva. No crea, cancela ni asigna candidatos ni
-  reclutadores, y no ve el líder, el tipo ni Smart Matching.
+  asignadas (`externo_id`, 403 al abrir otra) y solo las de tipo Efectiva. No crea, edita (ningún dato: 403 en
+  `PUT /oportunidades/{id}`; la ficha no muestra «Editar» ni entra en edición por `/editar` o `?edit=true`, según
+  `puede_editar_busquedas` de `GET /oportunidades/permisos`), cancela ni asigna candidatos ni reclutadores, y no ve el
+  líder, el tipo ni Smart Matching.
 - **Búsqueda Ganada = cerrada**: no admite cambios, asignaciones ni candidatos (409). Pasa a Ganada sola cuando un
   candidato llega a Ingreso.
 - **Blacklist**: Smart Matching no sugiere candidatos bloqueados y asignar uno responde 409 (ver Candidatos).

@@ -1,7 +1,7 @@
 /**
- * Tipos de la ficha del candidato. Reflejan CandidatoResponse (backend/modules/recruiting/schemas.py). La ficha
- * anterior también mostraba «disponibilidad» y «observaciones», que el backend no devuelve: se muestran con sus
- * valores por defecto, como antes.
+ * Tipos de la ficha del candidato. Reflejan CandidatoResponse (backend/modules/recruiting/schemas.py).
+ * «disponibilidad» y «observaciones» se guardan desde la revisión 0010; un candidato anterior las trae vacías y se
+ * muestran con sus valores por defecto («Inmediata» y sin observaciones).
  */
 export interface CandidatoDetalle {
   id: string

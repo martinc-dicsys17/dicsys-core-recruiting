@@ -57,6 +57,9 @@ class Candidato(Base):
     habilidades = Column(JSONB, nullable=True, default=list)
     pretension_salarial = Column(Numeric(14, 2), nullable=True)
     moneda_pretension = Column(String(10), nullable=True, default="ARS")
+    # Disponibilidad (Inmediata, 2 semanas, 1 mes, A convenir) y observaciones libres del alta y la edición (0010)
+    disponibilidad = Column(String(50), nullable=True)
+    observaciones = Column(Text, nullable=True)
 
     # Estado y Origen
     # Estados válidos: Activo, Rechazado, Baja del proceso, Sin respuesta

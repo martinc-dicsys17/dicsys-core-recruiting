@@ -17,11 +17,21 @@ import type { CandidatoSugerido, DesgloseMatch, FormularioBusqueda, TipoAviso } 
 const ruta = useRoute()
 const id = computed(() => String(ruta.params.id))
 
-// `?edit=true` (la ruta de edición de Flask redirige acá) abre la ficha directamente en modo edición.
-const editando = ref(ruta.query.edit === 'true')
+// `?edit=true` (la ruta de edición de Flask redirige acá) abre la ficha directamente en modo edición, recién cuando
+// llegan los permisos y solo si el backend habilita editar (el grupo EXTERNOS no puede: se queda en la consulta).
+const pedidoEdicion = ruta.query.edit === 'true'
+const editando = ref(false)
 const guardando = ref(false)
 
 const d = useBusquedaDetalle(id, editando)
+
+watch(
+  () => d.permisosListos.value,
+  (listos) => {
+    if (listos && pedidoEdicion && d.permisos.value.puede_editar_busquedas) editando.value = true
+  },
+  { immediate: true },
+)
 const datos = computed(() => d.oportunidad.data.value)
 
 watch(
@@ -76,6 +86,7 @@ watch(
   { immediate: true },
 )
 function iniciarEdicion(): void {
+  if (!d.puedeEditar.value) return
   if (datos.value) form.value = formularioDesde(datos.value)
   editando.value = true
 }
@@ -173,7 +184,7 @@ const listo = computed(() => d.oportunidad.isSuccess.value && d.permisosListos.v
         <div class="flex items-center gap-2">
           <div v-if="!editando" class="flex items-center gap-2.5">
             <button
-              v-if="!d.ganada.value"
+              v-if="d.puedeEditar.value"
               type="button"
               title="Editar Búsqueda"
               data-testid="editar"

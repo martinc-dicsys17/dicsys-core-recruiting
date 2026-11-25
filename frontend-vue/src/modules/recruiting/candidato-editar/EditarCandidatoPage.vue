@@ -472,6 +472,7 @@ const TITULO_SECCION = 'text-base font-bold text-dark-900 pb-2 mb-4 border-b bor
                 <textarea
                   v-model="form.observaciones"
                   name="observaciones"
+                  maxlength="2000"
                   rows="3"
                   placeholder="Notas internas, comentarios de contacto o feedback preliminar..."
                   :class="`${CAMPO} resize-none`"

@@ -220,6 +220,45 @@ def test_alta_asigna_codigo_creador_y_empresa_del_token(client, reclutador, empr
     assert datos["pretension_salarial"] == 1500000
 
 
+def test_alta_guarda_disponibilidad_y_observaciones_y_la_ficha_las_devuelve(client, reclutador, empresa, db_session):
+    headers = auth_headers(reclutador, empresa)
+    respuesta = client.post(
+        URL, json=alta(disponibilidad="1 mes", observaciones="  Prefiere remoto  "), headers=headers
+    )
+    assert respuesta.status_code == 201
+    creado = respuesta.json()
+    assert (creado["disponibilidad"], creado["observaciones"]) == ("1 mes", "Prefiere remoto")
+    guardado = db_session.get(Candidato, uuid.UUID(creado["id"]))
+    db_session.refresh(guardado)
+    assert (guardado.disponibilidad, guardado.observaciones) == ("1 mes", "Prefiere remoto")
+    ficha = client.get(f"{URL}/{creado['id']}", headers=headers).json()
+    assert (ficha["disponibilidad"], ficha["observaciones"]) == ("1 mes", "Prefiere remoto")
+
+
+def test_alta_sin_disponibilidad_ni_observaciones_las_deja_vacias(client, reclutador, empresa):
+    creado = client.post(URL, json=alta(), headers=auth_headers(reclutador, empresa)).json()
+    assert (creado["disponibilidad"], creado["observaciones"]) == (None, None)
+
+
+def test_alta_con_una_disponibilidad_fuera_del_catalogo_responde_422(client, reclutador, empresa):
+    respuesta = client.post(URL, json=alta(disponibilidad="Mañana"), headers=auth_headers(reclutador, empresa))
+    assert respuesta.status_code == 422
+    assert "disponibilidad" in respuesta.json()["detail"].lower()
+
+
+def test_edicion_cambia_y_vacia_disponibilidad_y_observaciones_sin_tocar_lo_que_no_llega(client, reclutador, empresa):
+    headers = auth_headers(reclutador, empresa)
+    creado = client.post(URL, json=alta(disponibilidad="Inmediata", observaciones="Nota"), headers=headers).json()
+    url = f"{URL}/{creado['id']}"
+    cambiado = client.put(url, json={"disponibilidad": "a convenir", "observaciones": "Otra nota"}, headers=headers).json()
+    assert (cambiado["disponibilidad"], cambiado["observaciones"]) == ("A convenir", "Otra nota")
+    # Un cambio que no las incluye no las toca
+    assert client.put(url, json={"telefono": "3515550000"}, headers=headers).json()["observaciones"] == "Otra nota"
+    # null explícito (la edición vacía el campo): se borran
+    vacio = client.put(url, json={"disponibilidad": None, "observaciones": None}, headers=headers).json()
+    assert (vacio["disponibilidad"], vacio["observaciones"]) == (None, None)
+
+
 def test_alta_con_provincia_y_ciudad_del_catalogo_arma_la_ubicacion(client, reclutador, empresa, db_session):
     provincia = Provincia(nombre=f"Provincia {uuid.uuid4().hex[:6]}")
     db_session.add(provincia)
