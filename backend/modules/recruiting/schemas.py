@@ -55,6 +55,171 @@ class RecruitingDashboard(BaseModel):
 
 
 # ---------------------------------------------------------------------------
+# Métricas del Dashboard de Recruiting (GET /recruiting/dashboard/metricas): tiempo de cierre, embudo, aceptación de
+# ofertas y cancelación, por período, área y seniority. Un valor None es «Sin datos» (no hay registros que medir);
+# una métrica con `disponible` en false no se puede calcular con el modelo de datos actual.
+# ---------------------------------------------------------------------------
+
+# Período: AAAA-MM (mes), AAAA-T1 a AAAA-T4 (trimestre) o AAAA (año)
+PATRON_PERIODO = re.compile(r"^(?P<anio>\d{4})(?:-(?P<mes>\d{2})|-T(?P<trimestre>[1-4]))?$")
+ANIO_MINIMO_PERIODO = 2000
+ANIO_MAXIMO_PERIODO = 2100
+
+
+class RecruitingMetricasFiltros(BaseModel):
+    """Filtros de la consulta (query). Sin período, el mes actual; sin área ni seniority, todos."""
+
+    periodo: Optional[str] = Field(
+        None, max_length=7, description="AAAA-MM (mes), AAAA-T1 a AAAA-T4 (trimestre) o AAAA (año)"
+    )
+    area: Optional[str] = Field(None, max_length=150, description="Área de la búsqueda, tal como figura en los datos")
+    seniority: Optional[str] = Field(None, max_length=50, description="Seniority de la búsqueda, tal como figura")
+
+    @field_validator("periodo")
+    @classmethod
+    def _periodo_valido(cls, valor: Optional[str]) -> Optional[str]:
+        valor = (valor or "").strip().upper()
+        if not valor:
+            return None
+        coincidencia = PATRON_PERIODO.match(valor)
+        anio = int(coincidencia["anio"]) if coincidencia else 0
+        mes = int(coincidencia["mes"]) if coincidencia and coincidencia["mes"] else 1
+        if not coincidencia or not ANIO_MINIMO_PERIODO <= anio <= ANIO_MAXIMO_PERIODO or not 1 <= mes <= 12:
+            raise ValueError(
+                f"usá AAAA-MM (mes), AAAA-T1 a AAAA-T4 (trimestre) o AAAA (año), entre {ANIO_MINIMO_PERIODO} y "
+                f"{ANIO_MAXIMO_PERIODO}"
+            )
+        return valor
+
+    @field_validator("area", "seniority")
+    @classmethod
+    def _vacio_es_todos(cls, valor: Optional[str]) -> Optional[str]:
+        return (valor or "").strip() or None
+
+
+class RMPeriodo(BaseModel):
+    clave: str = Field(..., description="Período consultado en el formato de la query (2026-11, 2026-T4, 2026)")
+    tipo: Literal["mes", "trimestre", "anio"]
+    anio: int
+    numero: Optional[int] = Field(None, description="Mes (1 a 12) o trimestre (1 a 4); None para el año")
+    etiqueta: str = Field(..., description="Para mostrar: «Noviembre de 2026», «4.º trimestre de 2026», «Año 2026»")
+    desde: date
+    hasta: date = Field(..., description="Último día del período, inclusive")
+
+
+class RMFiltrosAplicados(BaseModel):
+    periodo: RMPeriodo
+    area: Optional[str] = None
+    seniority: Optional[str] = None
+
+
+class RMOpciones(BaseModel):
+    """Valores existentes en las búsquedas que ve el usuario (no son catálogos fijos)."""
+
+    areas: List[str]
+    seniorities: List[str]
+    anios: List[int] = Field(..., description="Años con datos, hasta el actual")
+
+
+class RMCierreMes(BaseModel):
+    mes: str = Field(..., description="AAAA-MM")
+    busquedas_cerradas: int
+    promedio_dias: Optional[float] = None
+
+
+class RMTiempoCierre(BaseModel):
+    busquedas_cerradas: int = Field(..., description="Búsquedas Ganadas cuyo cierre cae en el período")
+    promedio_dias: Optional[float] = Field(None, description="Días calendario promedio; None sin cierres")
+    ganadas_sin_registro_de_cierre: int = Field(
+        ..., description="Ganadas sin movimiento a Ingreso registrado: no tienen fecha de cierre y no se promedian"
+    )
+    cierres_inconsistentes: int = Field(..., description="Cierres del período anteriores a la apertura (excluidos)")
+    evolucion: List[RMCierreMes]
+    criterio: str
+
+
+class RMEtapaEmbudo(BaseModel):
+    clave: Literal["postulados", "entrevistas", "ofertas", "ingresos"]
+    nombre: str
+    descripcion: str
+    cantidad: int
+    porcentaje_del_inicio: Optional[float] = Field(None, description="Sobre los postulados")
+    conversion_desde_anterior: Optional[float] = Field(None, description="Sobre la etapa anterior")
+    perdida_desde_anterior: Optional[float] = None
+    perdidas_desde_anterior: Optional[int] = None
+
+
+class RMMayorCaida(BaseModel):
+    desde: str
+    hasta: str
+    perdida_porcentaje: float
+    perdidas: int
+
+
+class RMDistribucionEtapa(BaseModel):
+    etapa: str
+    cantidad: int
+
+
+class RMEmbudoMes(BaseModel):
+    mes: str = Field(..., description="AAAA-MM de postulación")
+    postulados: int
+    entrevistas: int
+    ofertas: int
+    ingresos: int
+
+
+class RMEmbudo(BaseModel):
+    conversion_disponible: bool
+    motivo_no_disponible: Optional[str] = None
+    postulaciones: int = Field(..., description="Postulaciones (candidato + búsqueda) iniciadas en el período")
+    postulaciones_sin_historial: int = Field(
+        ..., description="Con cambios de etapa sin historial registrado: quedan fuera de la conversión"
+    )
+    etapas: List[RMEtapaEmbudo]
+    mayor_caida: Optional[RMMayorCaida] = None
+    distribucion_actual: List[RMDistribucionEtapa] = Field(
+        ..., description="Etapa en la que está hoy cada postulación del período (no es lo que alcanzó)"
+    )
+    evolucion: List[RMEmbudoMes]
+    criterio: str
+
+
+class RMAceptacionOfertas(BaseModel):
+    disponible: bool
+    tasa: Optional[float] = None
+    ofertas_realizadas: Optional[int] = None
+    ofertas_aceptadas: Optional[int] = None
+    motivo_no_disponible: Optional[str] = None
+    dato_necesario: Optional[str] = None
+    criterio: str
+
+
+class RMCancelacion(BaseModel):
+    busquedas_abiertas: int = Field(..., description="Búsquedas abiertas (fecha de apertura) en el período")
+    canceladas: int
+    suspendidas: int
+    tasa: Optional[float] = Field(None, description="Canceladas y suspendidas sobre las abiertas; None sin búsquedas")
+    historica_disponible: bool = Field(
+        ..., description="False: el sistema no guarda cuándo se canceló o suspendió una búsqueda"
+    )
+    limitacion: str
+    criterio: str
+
+
+class RecruitingMetricas(BaseModel):
+    """Respuesta de GET /recruiting/dashboard/metricas."""
+
+    filtros: RMFiltrosAplicados
+    opciones: RMOpciones
+    tiempo_cierre: RMTiempoCierre
+    embudo: RMEmbudo
+    aceptacion_ofertas: RMAceptacionOfertas
+    cancelacion: RMCancelacion
+    notas: List[str]
+
+
+# ---------------------------------------------------------------------------
 # Manager Dashboard (GET /recruiting/manager-dashboard): desempeño de usuarios EXTERNOS, solo administradores.
 # Mismos campos que el módulo original; los diccionarios sueltos de allá (filtros, umbrales) son modelos tipados.
 # ---------------------------------------------------------------------------

@@ -27,12 +27,20 @@ from modulos.auth_helpers import _obtener_permisos_usuario, get_api_request_func
 recruiting_bp = Blueprint("recruiting", __name__, template_folder="templates", url_prefix="/recruiting")
 
 ERROR_DASHBOARD = "No se pudo cargar el Dashboard de Recruiting. Probá de nuevo en unos minutos."
+# La única cuenta que no usa el Dashboard de métricas: entra al Manager Dashboard (el backend también la excluye)
+EMAIL_MANAGER_DASHBOARD = "admin@admin.com"
 
 
 def _es_admin():
-    """Solo orienta la interfaz (qué dashboard mostrar): el acceso real lo valida el backend con require_admin en cada
-    llamada al Manager Dashboard. En el módulo original esto era el email admin@admin.com; en el Core es el rol."""
+    """Solo orienta la interfaz: el acceso real lo valida el backend con require_admin en cada llamada (Manager
+    Dashboard, historial de cargas de CV y lo que es de administradores)."""
     return (session.get("user") or {}).get("rol") == "admin"
+
+
+def usa_manager_dashboard():
+    """Qué dashboard abre el ítem «Dashboard Recruiting»: admin@admin.com va a su Manager Dashboard y el resto de los
+    perfiles, al Dashboard de métricas (Vue). Solo orienta: la API de métricas le responde 403 a esa cuenta."""
+    return ((session.get("user") or {}).get("email") or "").strip().lower() == EMAIL_MANAGER_DASHBOARD
 
 
 def _ve_candidatos():
@@ -53,12 +61,27 @@ def _ve_pipeline():
 
 # === DASHBOARD ===
 # /recruiting/dashboard va primero: es la URL que arma url_for('recruiting.dashboard') para el menú.
-# El administrador entra por el mismo ítem del menú y ve el Manager Dashboard, como en el módulo original.
+# La cuenta admin@admin.com entra por el mismo ítem del menú y ve el Manager Dashboard, como en el módulo original.
 @recruiting_bp.route("/")
 @recruiting_bp.route("/dashboard")
 @require_permiso("recruiting.dashboard")
 def dashboard():
-    if _es_admin():
+    """El Dashboard de Recruiting es la pantalla Vue de métricas (/v2/recruiting/dashboard), con sus filtros en la URL
+    (periodo, area, seniority, vista), que se conservan. Los datos los pide la pantalla a la API."""
+    if usa_manager_dashboard():
+        return redirect(url_for("recruiting.manager_dashboard"))
+    # Las notificaciones de CV duplicado (campana) enlazan a /recruiting/dashboard?duplicado=<caso>: la revisión de
+    # duplicados vive en Actividad y avisos, que abre ese caso.
+    if request.args.get("duplicado"):
+        return redirect(url_for("recruiting.dashboard_actividad", **_parametros_de_la_url()))
+    return redirect(url_for("vue_app.spa_dashboard", **_parametros_de_la_url()))
+
+
+# El Dashboard anterior (indicadores del día, avisos y revisión de CV duplicados), enlazado desde el de métricas.
+@recruiting_bp.route("/dashboard/actividad")
+@require_permiso("recruiting.dashboard")
+def dashboard_actividad():
+    if usa_manager_dashboard():
         return redirect(url_for("recruiting.manager_dashboard"))
 
     api_request = get_api_request_func()

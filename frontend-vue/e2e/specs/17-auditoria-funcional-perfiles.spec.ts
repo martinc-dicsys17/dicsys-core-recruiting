@@ -60,7 +60,8 @@ async function cerrarSesion(page: Page, nombre: string): Promise<void> {
 }
 
 async function kpis(page: Page): Promise<Record<string, number>> {
-  await page.goto('/recruiting/dashboard')
+  // los indicadores del día quedaron en «Actividad y avisos»; el Dashboard es el de métricas
+  await page.goto('/recruiting/dashboard/actividad')
   const leer = async (clave: string) => Number((await page.getByTestId(`kpi-${clave}-valor`).innerText()).trim())
   return {
     busquedas_activas: await leer('busquedas_activas'),

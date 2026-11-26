@@ -127,8 +127,8 @@ navegador ──► Flask (contenedor frontend)
   `htmlsafe_json_dumps`) con usuario, empresa, enlaces al legacy y menú. Este mecanismo es **transitorio**: ver §5.
 - **Acceso desde el menú legacy**: una pantalla con permiso por grupo es un ítem del registry cuya `ruta` es un
   endpoint de Flask que exige el permiso y redirige a `/v2`; la ruta específica de `vue_app` exige el mismo permiso y el
-  endpoint va en `ENDPOINTS_MIGRADOS_A_VUE` (verde en el menú). Así están Candidatos, Búsquedas, Pipeline, Parámetros y
-  Blacklist. `PANTALLAS_VUE` (mismo archivo, hoy vacío) agrega accesos sin permiso propio. También **transitorio**:
+  endpoint va en `ENDPOINTS_MIGRADOS_A_VUE` (verde en el menú). Así están Dashboard Recruiting, Candidatos, Búsquedas,
+  Pipeline, Parámetros y Blacklist. `PANTALLAS_VUE` (mismo archivo, hoy vacío) agrega accesos sin permiso propio. También **transitorio**:
   ver §5.3.
 - **Prefijo**: `/v2` vive en dos lugares y solo ahí: `url_prefix` del blueprint y `BASE_SPA` en `src/core/bootstrap.ts`.
 - **Build**: `npm run build` (`vue-tsc -b && vite build`) compila con `base: '/static/vue/'` hacia

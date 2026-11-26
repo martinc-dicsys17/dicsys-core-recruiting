@@ -1,9 +1,10 @@
 {% extends "core/base.html" %}
 
-{% block title %}Dashboard - Recruiting | {{ config.APP_NAME }}{% endblock %}
+{% block title %}Actividad - Recruiting | {{ config.APP_NAME }}{% endblock %}
 
 {#
-  Dashboard de Recruiting (migrado del módulo original). Los datos salen de GET /api/v1/recruiting/dashboard.
+  Actividad de Recruiting (/recruiting/dashboard/actividad): el Dashboard migrado del módulo original, que quedó
+  enlazado desde el Dashboard de métricas (pantalla Vue). Los datos salen de GET /api/v1/recruiting/dashboard.
   Las tarjetas, las acciones rápidas y los avisos remitían a Candidatos, Búsquedas, Pipeline y Parámetros. Candidatos
   y Pipeline ya están migrados y sus enlaces funcionan (si el usuario tiene el ítem); el resto no son enlaces hasta que
   se migren esas pantallas, y las acciones quedan como "Próx." (igual que el menú).
@@ -12,8 +13,15 @@
 {% block content %}
 <div class="animate-fade-in" data-testid="recruiting-dashboard">
 
-    <div class="mb-8">
-        <h1 class="text-3xl font-bold text-dark-900">Dashboard Recruiting</h1>
+    <div class="mb-8 flex items-center justify-between gap-4">
+        <div>
+            <h1 class="text-3xl font-bold text-dark-900">Actividad y avisos</h1>
+            <p class="mt-1 text-sm text-dark-500">Indicadores del día y novedades de Recruiting</p>
+        </div>
+        <a href="{{ url_for('vue_app.spa_dashboard') }}" class="inline-flex items-center gap-2 rounded-xl border border-dark-200 bg-white px-4 py-2 text-sm font-medium text-dark-700 hover:border-primary-300 hover:bg-primary-50/40 transition-colors" data-testid="volver-metricas">
+            <i data-lucide="bar-chart-3" class="w-4 h-4"></i>
+            Métricas de Recruiting
+        </a>
     </div>
 
     {% if error %}

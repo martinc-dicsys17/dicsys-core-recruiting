@@ -34,6 +34,11 @@ siempre redirigen ahi conservando `vista`, `alcance_candidatos`, `etapas` y `col
 mover de etapa, descartar y reingresar (con el adjunto, multipart) usan la ruta de Flask de siempre
 (`/recruiting/oportunidades/<id>/candidatos/<id>/etapa`). «Ver Detalles» y «Agregar candidato» siguen en Flask.
 Pruebas de sus reglas: `node --test tests/pipeline_reglas.test.mjs`; E2E: `e2e/specs/13-pipeline.spec.ts`.
+**Dashboard Recruiting** (`/v2/recruiting/dashboard`), metricas con datos reales: `/recruiting/dashboard` (Flask) redirige
+ahi conservando `periodo`, `area`, `seniority` y `vista`, salvo la cuenta admin@admin.com, que va a su Manager Dashboard.
+Una sola consulta (`GET /api/v1/recruiting/dashboard/metricas`) alimenta las vistas operativa y gerencial; los graficos
+son HTML/CSS (sin dependencias nuevas) con su vista de tabla. Detalle de las metricas en `docs/modulos/recruiting.md`.
+Pruebas de sus reglas: `node --test tests/dashboard_metricas.test.mjs`; E2E: `e2e/specs/20-dashboard-metricas.spec.ts`.
 
 ## Stack
 

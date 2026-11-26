@@ -9,6 +9,14 @@ import type { RouteRecordRaw } from 'vue-router'
  */
 export const recruitingRoutes: RouteRecordRaw[] = [
   {
+    // /recruiting/dashboard (Flask) redirige acá conservando periodo, area, seniority y vista. La cuenta
+    // admin@admin.com no llega: Flask la lleva a su Manager Dashboard.
+    path: '/recruiting/dashboard',
+    name: 'recruiting-dashboard',
+    component: () => import('./dashboard/DashboardPage.vue'),
+    meta: { titulo: 'Dashboard - Recruiting' },
+  },
+  {
     path: '/recruiting/blacklist',
     name: 'recruiting-blacklist',
     component: () => import('./blacklist/BlacklistPage.vue'),

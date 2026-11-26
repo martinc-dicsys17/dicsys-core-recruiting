@@ -5,16 +5,78 @@ migración) al Core. Las pantallas se migran de a una y cada ítem del menú lle
 existe; los pendientes se ven como «Próx.».
 
 Código: `backend/modules/recruiting/` (`models.py`, `routers.py`, `schemas.py`, `services.py`, más
-`manager_dashboard.py`, `pipeline_services.py`, `parametros_services.py`, `headline_cv.py`, `pdf_texto_cv.py` y `historial_cargas_services.py`) y
+`manager_dashboard.py`, `metricas_dashboard.py`, `pipeline_services.py`, `parametros_services.py`, `headline_cv.py`, `pdf_texto_cv.py` y `historial_cargas_services.py`) y
 `frontend/modulos/recruiting/`. Permisos: `recruiting` y `recruiting.<ítem>`; cada endpoint exige el de su ítem.
 
 | Ítem | Estado |
 |---|---|
-| Dashboard Recruiting (y Manager Dashboard, solo administradores) | migrado |
+| Dashboard Recruiting (métricas, Vue; Manager Dashboard para admin@admin.com) | migrado (ver abajo) |
 | Candidatos | migrado (ver abajo) |
 | Búsquedas | migrado (ver abajo) |
 | Pipeline | migrado (ver abajo) |
 | Parámetros | migrado (ver abajo) |
+
+## Dashboard (`recruiting.dashboard`, `/recruiting/dashboard`)
+
+El ítem «Dashboard Recruiting» abre el **Dashboard de métricas** (pantalla Vue, `/v2/recruiting/dashboard`,
+`frontend-vue/src/modules/recruiting/dashboard/`) para todos los perfiles que tienen el ítem. La única excepción es la
+cuenta **admin@admin.com**, que sigue en su **Manager Dashboard** sin cambios (decisión del 2026-11-26: la excepción es
+el email, no el rol). El dashboard anterior (indicadores del día, avisos y revisión de CV duplicados) sigue en Flask en
+`/recruiting/dashboard/actividad`, enlazado como «Actividad y avisos». Las notificaciones de CV duplicado (campana)
+enlazan a `/recruiting/dashboard?duplicado=<caso>`: con ese parámetro, `/recruiting/dashboard` lleva a «Actividad y
+avisos», que abre el caso (también para las notificaciones ya enviadas).
+
+- **Acceso**: el permiso de siempre, `recruiting.dashboard`, por grupo (Configuración → Permisos); para que lo vean
+  todos los perfiles se asigna el ítem a cada grupo. No hay un control aparte. Lo exigen `/recruiting/dashboard`,
+  `/recruiting/dashboard/actividad`, `/v2/recruiting/dashboard` y la API.
+- **admin@admin.com**: Flask lo lleva al Manager Dashboard desde `/recruiting/`, `/recruiting/dashboard`,
+  `/recruiting/dashboard/actividad` y `/v2/recruiting/dashboard`, y la API de métricas le responde 403 («Esta cuenta usa
+  el Manager Dashboard de Recruiting.»). Otro usuario con rol admin entra al Dashboard de métricas; el Manager Dashboard
+  sigue protegido por el rol (`require_admin`), como siempre.
+- **Alcance**: empresa activa del JWT; el grupo EXTERNOS ve las métricas solo de sus búsquedas asignadas
+  (`AlcanceRecruiting`). Los conteos son agregados y no dependen de quién cargó cada candidato (como los contadores del
+  embudo de Búsquedas).
+- **Filtros** (en la URL, para compartir la consulta): `periodo` (`2026-11` mes, `2026-T4` trimestre o `2026` año; sin
+  él, el mes actual), `area` y `seniority` (valores existentes en las búsquedas, sin catálogos fijos) y `vista`
+  (`gerencial`; sin ella, la operativa). Las dos vistas usan la misma respuesta.
+- **Fechas**: UTC, como `fecha_creacion` y los filtros del Manager Dashboard.
+
+### API
+
+| Método y ruta | Qué hace |
+|---|---|
+| `GET /dashboard/metricas` (`recruiting_dashboard_metricas`) | Métricas por `periodo`, `area` y `seniority` (422 con un período mal formado). Exige `recruiting.dashboard`; 403 para admin@admin.com |
+
+Un valor `null` es «Sin datos» (no hay registros que medir), distinto de 0; una métrica con `disponible: false` no se
+puede calcular con el modelo de datos actual. Todo se agrega en la base con un número fijo de consultas.
+
+### Métricas y fuentes
+
+| Métrica | Fórmula | Fuente |
+|---|---|---|
+| Tiempo promedio de cierre | Promedio de días calendario entre la apertura y el cierre exitoso, filtrado por fecha de cierre | `recruiting_oportunidades.fecha_creacion`; cierre = primer movimiento a Ingreso en `recruiting_historial_pipeline` (es el que pasa la búsqueda a Ganada). Solo búsquedas Ganadas |
+| Embudo de conversión | Cohorte de postulaciones (candidato + búsqueda) iniciadas en el período; cada etapa cuenta las que la alcanzaron alguna vez; conversión y pérdida entre etapas y la mayor caída | `recruiting_gestionBusqueda` (una fila por candidato y búsqueda, restricción única) y `recruiting_historial_pipeline` (etapa nueva y anterior de cada movimiento) más la etapa actual |
+| Aceptación de ofertas | Ofertas aceptadas / ofertas realizadas × 100 | **No disponible** (ver limitaciones) |
+| Cancelación de búsquedas | Búsquedas abiertas en el período que hoy están Canceladas o Suspendidas / búsquedas abiertas en el período × 100 | `recruiting_oportunidades.estado` y `fecha_creacion` |
+
+Etapas del embudo: **Postulados** (todas), **Entrevistas** (Entrevista RRHH o posterior), **Ofertas** (Oferta, Examen
+Médico Preocupacional o Ingreso: el Pipeline permite pasar de Entrevista Cliente a Examen Médico sin Oferta, la misma
+agrupación que la columna «Oferta» de la vista global) e **Ingresos**. Una postulación descartada o que volvió atrás
+sigue contando en lo que alcanzó. La «distribución actual» (dónde está hoy cada postulación) se muestra aparte.
+
+### Limitaciones del modelo de datos
+
+- **Aceptación de ofertas**: el sistema no registra ofertas ni su resultado, y la etapa «Oferta» no equivale a una
+  oferta formal (no es obligatoria ni registra la respuesta). Haría falta un registro por oferta vinculado a la
+  postulación, con fecha de la oferta, resultado (pendiente, aceptada o rechazada) y fecha de respuesta.
+- **Cancelación**: no hay historial de estados de búsqueda (ni fecha de cancelación o suspensión; `updated_at` no
+  garantiza ese evento), así que no se mide cuántas se cancelaron *dentro* del período ni su evolución: el valor es el
+  estado actual de las búsquedas abiertas en el período. No existe el estado «Congelada»: el que corresponde es
+  «Suspendida». Haría falta un historial de cambios de estado de la búsqueda (estado anterior, nuevo y fecha).
+- **Cierre**: una búsqueda pasada a Ganada a mano, sin un movimiento a Ingreso, no tiene fecha de cierre: no se promedia
+  y se informa la cantidad.
+- **Embudo**: una postulación que cambió de etapa sin dejar historial queda fuera de la conversión (se informa); si
+  ninguna del período tiene historial, la conversión no se calcula y solo se muestra la distribución actual.
 
 ## Candidatos (`recruiting.candidatos`, `/recruiting/candidatos`)
 

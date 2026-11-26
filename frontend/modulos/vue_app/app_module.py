@@ -15,6 +15,7 @@ from jinja2.utils import htmlsafe_json_dumps
 from werkzeug.routing import BuildError
 
 from modulos.auth_helpers import get_api_request_func, login_required, require_permiso
+from modulos.recruiting.app_module import usa_manager_dashboard
 
 vue_app_bp = Blueprint('vue_app', __name__, url_prefix='/v2')
 
@@ -31,6 +32,7 @@ PANTALLAS_VUE = {}
 # Items del menu de siempre cuya pantalla ya es Vue: se muestran con el mismo verde que las pantallas Vue.
 # Se identifican por el endpoint de Flask del item (la url que arma el menu).
 ENDPOINTS_MIGRADOS_A_VUE = {
+    'recruiting.dashboard',
     'recruiting.candidatos',
     'recruiting.oportunidades',
     'recruiting.gestion_busquedas',
@@ -160,6 +162,16 @@ def spa(ruta):
         if request.query_string:
             destino += '?' + request.query_string.decode('utf-8', 'replace')
         return redirect(destino)
+    return _servir_spa()
+
+
+@vue_app_bp.route('/recruiting/dashboard')
+@require_permiso('recruiting.dashboard')
+def spa_dashboard():
+    """Dashboard de Recruiting (métricas): exige el mismo item de menu que /recruiting/dashboard. La cuenta
+    admin@admin.com no lo usa: va a su Manager Dashboard (la API de metricas tambien la rechaza)."""
+    if usa_manager_dashboard():
+        return redirect(url_for('recruiting.manager_dashboard'))
     return _servir_spa()
 
 

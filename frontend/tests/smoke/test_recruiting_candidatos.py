@@ -640,12 +640,12 @@ def test_el_dashboard_enlaza_a_candidatos_solo_a_quien_tiene_el_item(frontend_cl
     }
     _sesion(frontend_client, fake_api, "recruiting", "recruiting.dashboard", "recruiting.candidatos")
     fake_api.respond("GET", "/recruiting/dashboard", dashboard)
-    con_item = frontend_client.get("/recruiting/dashboard").get_data(as_text=True)
+    con_item = frontend_client.get("/recruiting/dashboard/actividad").get_data(as_text=True)
 
     assert f'href="/recruiting/candidatos/{ID_ANA}"' in con_item
     assert 'href="/recruiting/candidatos?accion=cargar-cv"' in con_item
     assert 'data-testid="kpi-total_candidatos"' in con_item and 'href="/recruiting/candidatos"' in con_item
 
     _sesion(frontend_client, fake_api, "recruiting", "recruiting.dashboard")
-    sin_item = frontend_client.get("/recruiting/dashboard").get_data(as_text=True)
+    sin_item = frontend_client.get("/recruiting/dashboard/actividad").get_data(as_text=True)
     assert "/recruiting/candidatos" not in sin_item

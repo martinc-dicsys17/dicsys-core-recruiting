@@ -8,7 +8,7 @@ import logging
 import uuid
 from datetime import date
 from urllib.parse import quote
-from typing import List, Literal, Optional
+from typing import Annotated, List, Literal, Optional
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
@@ -26,6 +26,7 @@ from backend.modules.recruiting.backup_schemas import (
 from backend.modules.recruiting.backup_services import BackupRecruitingService
 from backend.modules.recruiting.importacion_backup_services import ImportarBackupRecruitingService
 from backend.modules.recruiting.manager_dashboard import ManagerDashboardService
+from backend.modules.recruiting.metricas_dashboard import MetricasDashboardService
 from backend.modules.recruiting.parametros_services import (
     ArchivoCVService,
     CiudadService,
@@ -124,6 +125,8 @@ from backend.modules.recruiting.schemas import (
     PostulacionResponse,
     ProvinciaResponse,
     RecruitingDashboard,
+    RecruitingMetricas,
+    RecruitingMetricasFiltros,
     RechazoPostulacionRequest,
     ResolucionCasoDuplicado,
     ResolverCasoDuplicadoRequest,
@@ -203,6 +206,24 @@ async def obtener_manager_dashboard(
         umbral_demora_dias=umbral_demora_dias,
     )
     return ManagerDashboardService.obtener(db, empresa_id, filtros)
+
+
+@router.get(
+    "/dashboard/metricas",
+    response_model=RecruitingMetricas,
+    operation_id="recruiting_dashboard_metricas",
+    dependencies=[Depends(require_submodulo("recruiting", "dashboard"))],
+)
+async def obtener_metricas_dashboard(
+    filtros: Annotated[RecruitingMetricasFiltros, Query()],
+    db: Session = Depends(get_db),
+    empresa_id: uuid.UUID = Depends(get_empresa_activa),
+    current_user: Usuario = Depends(get_current_user),
+):
+    """Métricas del Dashboard de Recruiting (tiempo de cierre, embudo, aceptación de ofertas y cancelación) de la
+    empresa activa, por período, área y seniority. Exige el ítem Dashboard; la cuenta admin@admin.com usa el Manager
+    Dashboard y recibe 403."""
+    return MetricasDashboardService.obtener(db, empresa_id, current_user, filtros)
 
 
 # ---------------------------------------------------------------------------

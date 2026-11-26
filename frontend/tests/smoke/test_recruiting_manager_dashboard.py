@@ -48,8 +48,11 @@ def test_el_admin_ve_la_pantalla_del_manager_dashboard(frontend_client, fake_api
         assert seccion in html
 
 
-def test_el_recruiter_sigue_viendo_el_dashboard_convencional(frontend_client, fake_api):
+def test_el_recruiter_va_al_dashboard_de_metricas_y_conserva_la_actividad(frontend_client, fake_api):
     _sesion(frontend_client, fake_api, *PERMISOS)
+    destino = frontend_client.get("/recruiting/dashboard").headers["Location"]
+    assert destino.endswith("/v2/recruiting/dashboard")
+
     fake_api.respond(
         "GET",
         "/recruiting/dashboard",
@@ -66,9 +69,18 @@ def test_el_recruiter_sigue_viendo_el_dashboard_convencional(frontend_client, fa
         },
     )
 
-    respuesta = frontend_client.get("/recruiting/dashboard")
+    respuesta = frontend_client.get("/recruiting/dashboard/actividad")
 
     assert respuesta.status_code == 200 and 'data-testid="recruiting-dashboard"' in respuesta.get_data(as_text=True)
+
+
+def test_otro_administrador_va_a_las_metricas_y_mantiene_el_manager_por_su_url(frontend_client, fake_api):
+    """La excepción es la cuenta admin@admin.com, no el rol: otro administrador entra al Dashboard de métricas, y el
+    Manager Dashboard sigue abierto para él por su URL (lo protege el rol, como siempre)."""
+    _sesion(frontend_client, fake_api, rol="admin", email="otro.admin@example.com")
+
+    assert frontend_client.get("/recruiting/dashboard").headers["Location"].endswith("/v2/recruiting/dashboard")
+    assert frontend_client.get(MANAGER).status_code == 200
 
 
 def test_el_recruiter_no_entra_al_manager_dashboard_por_su_url(frontend_client, fake_api):

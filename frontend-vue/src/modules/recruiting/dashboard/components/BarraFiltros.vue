@@ -1,0 +1,148 @@
+<script setup lang="ts">
+import { CalendarRange, RotateCcw } from '@lucide/vue'
+import Button from 'primevue/button'
+import Select from 'primevue/select'
+import SelectButton from 'primevue/selectbutton'
+import { computed } from 'vue'
+
+import { cambiarAnio, cambiarTipo, hayFiltrosElegidos, opcionesAnio, opcionesNumero, TIPOS_PERIODO } from '../filtros'
+import type { FiltrosDashboard, TipoPeriodo } from '../types'
+
+/**
+ * Filtros generales del dashboard, en una fila sobre las dos vistas: período concreto (mes, trimestre o año), área y
+ * seniority. Las opciones de área y seniority salen de las búsquedas existentes (las manda el backend).
+ */
+const props = defineProps<{
+  filtros: FiltrosDashboard
+  opciones: { areas: string[]; seniorities: string[]; anios: number[] } | undefined
+  hoy: Date
+}>()
+const emit = defineEmits<{ cambiar: [filtros: FiltrosDashboard]; restablecer: [] }>()
+
+interface Opcion<T> {
+  valor: T
+  etiqueta: string
+}
+
+const anios = computed<Opcion<number>[]>(() =>
+  opcionesAnio(props.opciones?.anios ?? [], props.filtros.anio, props.hoy).map((a) => ({ valor: a, etiqueta: String(a) })),
+)
+const numeros = computed(() =>
+  opcionesNumero(props.filtros.tipo, props.filtros.anio, props.hoy, props.filtros.numero),
+)
+
+/** Las opciones del backend, más la elegida si no está (por ejemplo, un enlace compartido con un área sin búsquedas). */
+function conTodos(valores: string[] | undefined, elegido: string, todos: string): Opcion<string>[] {
+  const lista = [...(valores ?? [])]
+  if (elegido && !lista.includes(elegido)) lista.unshift(elegido)
+  return [{ valor: '', etiqueta: todos }, ...lista.map((v) => ({ valor: v, etiqueta: v }))]
+}
+const areas = computed(() => conTodos(props.opciones?.areas, props.filtros.area, 'Todas las áreas'))
+const seniorities = computed(() => conTodos(props.opciones?.seniorities, props.filtros.seniority, 'Todos los seniorities'))
+const hayFiltros = computed(() => hayFiltrosElegidos(props.filtros, props.hoy))
+
+const cambiar = (parcial: Partial<FiltrosDashboard>) => emit('cambiar', { ...props.filtros, ...parcial })
+const elegirTipo = (tipo: TipoPeriodo | null) => {
+  if (tipo && tipo !== props.filtros.tipo) emit('cambiar', cambiarTipo(props.filtros, tipo, props.hoy))
+}
+const elegirAnio = (anio: number) => emit('cambiar', cambiarAnio(props.filtros, anio, props.hoy))
+
+// '' (todas / todos) PrimeVue lo trata como vacío y muestra el placeholder, que repite el texto de esa opción
+const ESTILO_SELECT = 'bg-white!'
+</script>
+
+<template>
+  <section
+    class="rounded-2xl border border-dark-200 bg-white p-4 shadow-xs"
+    aria-labelledby="titulo-filtros"
+    data-testid="dashboard-filtros"
+  >
+    <div class="-mt-1 mb-2 flex items-center justify-between gap-3">
+      <h2 id="titulo-filtros" class="text-sm font-semibold text-dark-800">Filtros</h2>
+      <Button
+        label="Restablecer"
+        severity="secondary"
+        text
+        size="small"
+        :disabled="!hayFiltros"
+        data-testid="filtros-restablecer"
+        @click="emit('restablecer')"
+      >
+        <template #icon><RotateCcw class="mr-1.5 h-4 w-4" /></template>
+      </Button>
+    </div>
+
+    <div class="flex flex-wrap items-end gap-x-4 gap-y-3">
+      <div class="flex flex-col gap-1.5">
+        <span class="flex items-center gap-1.5 text-xs font-semibold text-dark-600">
+          <CalendarRange class="h-3.5 w-3.5" /> Período
+        </span>
+        <div class="flex flex-wrap items-center gap-2">
+          <SelectButton
+            :model-value="filtros.tipo"
+            :options="TIPOS_PERIODO"
+            option-label="etiqueta"
+            option-value="valor"
+            :allow-empty="false"
+            aria-label="Tipo de período"
+            data-testid="filtro-tipo-periodo"
+            @update:model-value="elegirTipo"
+          />
+          <Select
+            v-if="filtros.tipo !== 'anio'"
+            :model-value="filtros.numero"
+            :options="numeros"
+            option-label="etiqueta"
+            option-value="valor"
+            :class="[ESTILO_SELECT, filtros.tipo === 'mes' ? 'w-40' : 'w-44']"
+            :aria-label="filtros.tipo === 'mes' ? 'Mes' : 'Trimestre'"
+            data-testid="filtro-numero"
+            @update:model-value="(numero: number) => cambiar({ numero })"
+          />
+          <Select
+            :model-value="filtros.anio"
+            :options="anios"
+            option-label="etiqueta"
+            option-value="valor"
+            :class="[ESTILO_SELECT, 'w-28']"
+            aria-label="Año"
+            data-testid="filtro-anio"
+            @update:model-value="elegirAnio"
+          />
+        </div>
+      </div>
+
+      <div class="flex min-w-48 flex-1 flex-col gap-1.5">
+        <span class="text-xs font-semibold text-dark-600">Área</span>
+        <Select
+          :model-value="filtros.area"
+          :options="areas"
+          option-label="etiqueta"
+          option-value="valor"
+          :class="ESTILO_SELECT"
+          placeholder="Todas las áreas"
+          filter
+          filter-placeholder="Buscar área"
+          aria-label="Área"
+          data-testid="filtro-area"
+          @update:model-value="(area: string) => cambiar({ area })"
+        />
+      </div>
+
+      <div class="flex min-w-52 flex-1 flex-col gap-1.5">
+        <span class="text-xs font-semibold text-dark-600">Seniority</span>
+        <Select
+          :model-value="filtros.seniority"
+          :options="seniorities"
+          option-label="etiqueta"
+          option-value="valor"
+          :class="ESTILO_SELECT"
+          placeholder="Todos los seniorities"
+          aria-label="Seniority"
+          data-testid="filtro-seniority"
+          @update:model-value="(seniority: string) => cambiar({ seniority })"
+        />
+      </div>
+    </div>
+  </section>
+</template>
