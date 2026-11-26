@@ -10,7 +10,14 @@ export const ESTADO_SEMILLA = path.join(SALIDA, 'semilla.json')
 
 /** Datos sembrados por el globalSetup (ids y credenciales ficticias). */
 export interface Semilla {
-  usuarios: { admin: Credencial; autorizado: Credencial; sinPermiso: Credencial; externo: Credencial }
+  usuarios: {
+    admin: Credencial
+    autorizado: Credencial
+    sinPermiso: Credencial
+    externo: Credencial
+    blacklistCon: Credencial
+    blacklistSin: Credencial
+  }
   candidatos: Record<string, { id: string; nombre: string; apellido: string; email: string }>
   busquedas: Record<string, { id: string; titulo: string }>
   total: number

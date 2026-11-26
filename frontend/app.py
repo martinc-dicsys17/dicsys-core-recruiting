@@ -318,6 +318,38 @@ def create_app(config=None, api_request_func=None):
             return key
         return f"/storage/thumbnail/{key}"
 
+    @app.template_filter("menu_navegable")
+    def menu_navegable_filter(menus):
+        """Menú del backend sin los ítems cuya ruta no es un endpoint de Flask (url_for daría un 500 en toda la página).
+
+        Solo se omite ese ítem, con un aviso en el log; un ítem sin ruta (None, «Próx.») queda igual. Un padre con ruta
+        inexistente se muestra como rótulo de sus hijos válidos, y un padre o un módulo que se queda sin nada que
+        mostrar no aparece. Los permisos no cambian: el backend ya mandó solo lo que el usuario puede ver."""
+
+        def ruta_valida(nodo):
+            ruta = nodo.get("ruta")
+            if ruta and ruta not in app.view_functions:
+                app.logger.warning("Menú: se omite «%s», su ruta '%s' no existe en el frontend", nodo.get("nombre"), ruta)
+                return False
+            return True
+
+        resultado = []
+        for menu in menus or []:
+            items = []
+            for item in menu.get("items") or []:
+                hijos = item.get("items") or []
+                if not hijos:
+                    if ruta_valida(item):
+                        items.append(item)
+                    continue
+                validos = [h for h in hijos if ruta_valida(h)]
+                propia = ruta_valida(item)
+                if validos or (propia and item.get("ruta")):
+                    items.append({**item, "ruta": item.get("ruta") if propia else None, "items": validos})
+            if items or not menu.get("items"):
+                resultado.append({**menu, "items": items})
+        return resultado
+
     @app.template_filter("from_json")
     def from_json_filter(value):
         """Parsea un string JSON a objeto Python (lista vacía si falla/está vacío)."""

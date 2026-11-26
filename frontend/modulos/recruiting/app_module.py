@@ -1173,6 +1173,17 @@ def candidatos_duplicados_proxy(caso_id=None, resolver=False):
     return jsonify({"ok": False, "error": _detalle_de_error(data, MENSAJE_ERROR_GENERICO)}), status or 500
 
 
+# === BLACKLIST (ítem «blacklist») ===
+
+
+@recruiting_bp.route("/blacklist", methods=["GET"])
+@require_permiso("recruiting.blacklist")
+def blacklist():
+    """La pantalla vive en la interfaz Vue (/v2/recruiting/blacklist): esta es la URL del ítem del menú. El permiso se
+    valida acá, en el acceso directo a /v2 y en el backend en cada llamada."""
+    return redirect(url_for("vue_app.spa", ruta="recruiting/blacklist", **_parametros_de_la_url()))
+
+
 # === PARÁMETROS (ítem «parametros») ===
 # Configuración de Smart Matching, catálogos (skills, habilidades, provincias, ciudades, líderes, reclutadores, perfiles
 # profesionales y motivos de Blacklist), Archivos de CV e Historial de cargas de CV. Cada pantalla exige

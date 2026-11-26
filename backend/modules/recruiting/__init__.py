@@ -52,5 +52,12 @@ registrar_modulo(
             "ruta": "recruiting.parametros",
             "orden": 4,
         },
+        {
+            "codigo": "blacklist",
+            "nombre": "Blacklist",
+            "icono": "user-x",
+            "ruta": "recruiting.blacklist",
+            "orden": 5,
+        },
     ],
 )

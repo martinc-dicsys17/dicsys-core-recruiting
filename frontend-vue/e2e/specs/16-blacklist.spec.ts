@@ -387,11 +387,13 @@ test.describe('permisos', () => {
     await contexto.close()
   })
 
-  test('sin el ítem Candidatos: el listado y el bloqueo responden 403', async ({ browser }) => {
+  test('sin los ítems Candidatos y Blacklist: ni el menú ni el acceso directo, y la API responde 403', async ({ browser }) => {
     const contexto = await browser.newContext({ storageState: estadoDe('sinPermiso') })
     const page = await contexto.newPage()
-    await page.goto('/v2/recruiting/blacklist')
-    await expect(page.getByText('No se pudo cargar la Blacklist.')).toBeVisible()
+    await page.goto('/recruiting/dashboard')
+    await expect(page.locator('aside a', { hasText: 'Blacklist' })).toHaveCount(0)
+    expect((await page.goto('/v2/recruiting/blacklist'))?.status()).toBe(403)
+    expect((await page.goto('/recruiting/blacklist'))?.status()).toBe(403)
     const listado = await page.request.get('/api/v1/recruiting/blacklist')
     expect(listado.status()).toBe(403)
     const bloqueo = await desdeLaPagina(page, 'POST', `/api/v1/recruiting/candidatos/${normal.id}/blacklist`, {

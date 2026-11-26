@@ -98,7 +98,8 @@
                             <p class="font-semibold text-dark-900">{{ modulo.nombre }}</p>
                             <p class="text-xs text-dark-400">{{ modulo['items']|length }} submódulos</p>
                         </div>
-                        <i data-lucide="chevron-down" class="w-4 h-4 text-dark-400 transition-transform duration-200" :class="expanded && 'rotate-180'"></i>
+                        {# El giro va en el span: lucide reemplaza el <i> por un <svg> y la directiva quedaría fuera de scope #}
+                        <span class="inline-flex transition-transform duration-200" :class="expanded && 'rotate-180'"><i data-lucide="chevron-down" class="w-4 h-4 text-dark-400"></i></span>
                     </div>
                     
                     <!-- Submódulos -->

@@ -125,8 +125,10 @@ navegador ──► Flask (contenedor frontend)
   existe, responde 503 con el aviso de compilar.
 - **Datos de arranque**: Flask reemplaza `<script id="dicsys-bootstrap">null</script>` por un JSON (serializado con
   `htmlsafe_json_dumps`) con usuario, empresa, enlaces al legacy y menú. Este mecanismo es **transitorio**: ver §5.
-- **Acceso desde el menú legacy**: `PANTALLAS_VUE` (mismo archivo) agrega las pantallas Vue al menú de
-  `core/base.html` con el estándar visual de pantallas Vue (fondo verde suave y etiqueta `VUE`). También **transitorio**:
+- **Acceso desde el menú legacy**: una pantalla con permiso por grupo es un ítem del registry cuya `ruta` es un
+  endpoint de Flask que exige el permiso y redirige a `/v2`; la ruta específica de `vue_app` exige el mismo permiso y el
+  endpoint va en `ENDPOINTS_MIGRADOS_A_VUE` (verde en el menú). Así están Candidatos, Búsquedas, Pipeline, Parámetros y
+  Blacklist. `PANTALLAS_VUE` (mismo archivo, hoy vacío) agrega accesos sin permiso propio. También **transitorio**:
   ver §5.3.
 - **Prefijo**: `/v2` vive en dos lugares y solo ahí: `url_prefix` del blueprint y `BASE_SPA` en `src/core/bootstrap.ts`.
 - **Build**: `npm run build` (`vue-tsc -b && vite build`) compila con `base: '/static/vue/'` hacia
@@ -185,8 +187,8 @@ Para que las pantallas nazcan preparadas sin depender de lo que falta:
 - **Adoptar**: cada pantalla Vue tiene su ítem en el registry con su código de permiso; la ruta de Flask que la sirve
   exige ese permiso; el router de Vue tiene una guarda que lo verifica con los permisos de `/auth/me` (solo para
   orientar: FastAPI impone en cada endpoint).
-- **Implementado hoy, a reemplazar**: `vue_app` protege `/v2/*` solo con `login_required` y el menú usa `PANTALLAS_VUE`,
-  que no conoce permisos. Cómo se representa en el registry un ítem que apunta a una ruta Vue en lugar de a un endpoint
+- **Implementado hoy, a reemplazar**: las rutas específicas de `vue_app` exigen el permiso de su ítem y el resto de
+  `/v2/*` solo `login_required`; el ítem del registry apunta a un endpoint de Flask que redirige a `/v2`. Cómo se representa en el registry un ítem que apunta a una ruta Vue en lugar de a un endpoint
   de Flask: **Pendiente P5**.
 - El menú de la SPA tiene que respetar la estructura del registry, incluido el tercer nivel (`items` anidados, por
   ejemplo Administración → Proveedores). Hoy `AppSidebar.vue` dibuja solo dos niveles: **falta construir**.
@@ -268,8 +270,9 @@ Componente ──► composable (TanStack Query) ──► repository de la pant
    forma `/<modulo>/<pantalla>`.
 3. Datos: repository sobre el cliente HTTP de `core/` (§6). Si el endpoint todavía no existe, implementación `demo/`
    explícita y visible en la interfaz («Datos de demostración»).
-4. Permiso y menú: ítem en el registry con su código de permiso (§5.3). Hasta resolver P5, se agrega a `PANTALLAS_VUE`
-   como se hizo con Blacklist, sabiendo que no controla permisos.
+4. Permiso y menú: ítem en el registry con su código de permiso (§5.3). Hasta resolver P5, como Blacklist: endpoint de
+   Flask con `require_permiso` que redirige a `/v2`, ruta específica en `vue_app` con el mismo permiso y el endpoint en
+   `ENDPOINTS_MIGRADOS_A_VUE`. `PANTALLAS_VUE` no controla permisos.
 5. Diseño: componentes de PrimeVue con el tema común, tokens de Tailwind, interfaz en español, solo escritorio en
    Recruiting.
 6. Compilar (`npm run build`) y versionar el compilado mientras siga vigente ese mecanismo (P3).
@@ -289,7 +292,7 @@ islas Vue dentro de templates Jinja.
 | Prefijo de las pantallas | `/v2/<modulo>/<pantalla>` | Prefijos canónicos `/<modulo>/<pantalla>` (las URLs no cambian más) |
 | Recursos | `/static/vue/` | `/_vue/` |
 | Llamadas a la API | `/api/v1/*` por el proxy de Flask, con la sesión Flask | `/api/*` directo a FastAPI con Bearer en memoria (D-12) |
-| Menú del legacy | `PANTALLAS_VUE` en `core/base.html` | El registry; el ruteo por prefijo lo hace el proxy |
+| Menú del legacy | Ítem del registry → endpoint de Flask que redirige a `/v2` | El registry; el ruteo por prefijo lo hace el proxy |
 | Compilado | Versionado en `frontend/static/vue/` | Compilado en CI dentro de la imagen de la SPA |
 
 El pase a F08 no debería tocar pantallas: cambia `base` en `vite.config.ts`, `BASE_SPA`, la estrategia de autenticación
@@ -346,7 +349,7 @@ npm run dev          # Vite aislado en :5173 con sesión de demostración
 | P2 | Tipos y cliente de la API | Generados desde OpenAPI con `@hey-api/openapi-ts` y control de drift en CI (plan) / escritos a mano | Generar desde la primera pantalla con datos reales (hoy no existe el script de exportación del OpenAPI) | Tipos a mano en `types.ts`, alineados con los schemas |
 | P3 | Publicación del compilado | Versionado en `frontend/static/vue/` (implementado) / compilado en la imagen del frontend con una etapa Node / versionado con un job de CI que recompile y compare | Compilar en la imagen (la misma etapa sirve en F08) | Versionado; recompilar siempre antes de commitear |
 | P4 | Infraestructura de F08 | Proxy Caddy + contenedor `spa` (v2-final §4.1) / Traefik de la plataforma + contenedor `web` con nginx (Tech-Stack) | Resolver antes de abrir F08; no bloquea las pantallas | Flask sirve la SPA |
-| P5 | Pantallas Vue en el registry | Cómo declara un ítem del registry que su destino es una ruta Vue (hoy `ruta` es un endpoint de Flask) y cómo exige su permiso la ruta de `vue_app` | Ítem del registry con su permiso + guarda en Flask y en Vue | `PANTALLAS_VUE` sin control de permisos |
+| P5 | Pantallas Vue en el registry | Cómo declara un ítem del registry que su destino es una ruta Vue (hoy `ruta` es un endpoint de Flask) y cómo exige su permiso la ruta de `vue_app` | Ítem del registry con su permiso + guarda en Flask y en Vue | Ítem del registry con un endpoint de Flask que redirige a `/v2` y guarda en `vue_app` (Blacklist y las migradas) |
 | P6 | Activar `AUTH_REFRESH_ENABLED` | Encender la cookie del refresh en los entornos | Encenderla cuando el cliente HTTP la use | La SPA usa la sesión Flask vía el proxy |
 | P7 | Fuente | Google Fonts por CDN (implementado) / empaquetada en el build (Tech-Stack) | Empaquetar (requisito para la CSP estricta futura) | CDN |
 | P8 | Herramientas de calidad | Playwright (exigido), Vitest, ESLint y Prettier; dónde viven y cómo corren en CI (Node en CI) | Playwright y `vue-tsc` en CI primero | Pruebas del host en `frontend/tests` |

@@ -281,6 +281,8 @@
                     <span x-show="!$store.sidebar.collapsed" x-transition class="font-medium whitespace-nowrap">Dashboard</span>
                 </a>
                 
+                {# Un ítem con una ruta que no existe en Flask se omite (url_for daría un 500 en toda la página) #}
+                {% set menus = menus | menu_navegable %}
                 {% if menus %}
                 <p x-show="!$store.sidebar.collapsed" x-transition class="px-3 mt-6 mb-3 text-xs font-semibold text-dark-400 uppercase tracking-wider">Módulos</p>
                 

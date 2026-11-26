@@ -228,7 +228,7 @@ test.describe('usuario autorizado', () => {
 test.describe('usuario con acceso a Búsquedas pero sin permiso de crear (grupo EXTERNOS)', () => {
   test.use({ storageState: estadoDe('externo') })
 
-  // La semilla da al grupo EXTERNOS solo «Candidatos»; se le habilita «Búsquedas» durante estas pruebas y se restituye.
+  // La semilla da al grupo EXTERNOS solo «Candidatos» y «Blacklist»; se le habilita «Búsquedas» durante estas pruebas y se restituye.
   let admin: ClienteApi
   let grupoExternos = ''
   const permisosExternos = (...modulos: string[]) => ({ permisos: modulos.map((modulo) => ({ modulo, tiene_acceso: true })) })
@@ -236,10 +236,10 @@ test.describe('usuario con acceso a Búsquedas pero sin permiso de crear (grupo 
     admin = await ClienteApi.ingresar(ADMIN.email, ADMIN.password)
     const { grupos } = await admin.get<{ grupos: { id: string; nombre: string }[] }>('/permisos/grupos')
     grupoExternos = grupos.find((g) => g.nombre === 'EXTERNOS')!.id
-    await admin.put(`/permisos/grupos/${grupoExternos}/permisos`, permisosExternos('recruiting', 'recruiting.candidatos', 'recruiting.oportunidades'))
+    await admin.put(`/permisos/grupos/${grupoExternos}/permisos`, permisosExternos('recruiting', 'recruiting.candidatos', 'recruiting.blacklist', 'recruiting.oportunidades'))
   })
   test.afterAll(async () => {
-    await admin.put(`/permisos/grupos/${grupoExternos}/permisos`, permisosExternos('recruiting', 'recruiting.candidatos'))
+    await admin.put(`/permisos/grupos/${grupoExternos}/permisos`, permisosExternos('recruiting', 'recruiting.candidatos', 'recruiting.blacklist'))
   })
 
   test('el alta vuelve al listado con el aviso «No tenés permisos para crear búsquedas.» y sin el botón «+ Búsqueda»', async ({ page }) => {

@@ -1030,6 +1030,10 @@ def _acceso_a_alguno(*items: str):
 acceso_pipeline = Depends(require_submodulo("recruiting", "gestion_busquedas"))
 acceso_pipeline_o_candidatos = _acceso_a_alguno("gestion_busquedas", "candidatos")
 acceso_cualquier_pantalla = _acceso_a_alguno("gestion_busquedas", "candidatos", "oportunidades", "dashboard")
+# Blacklist (ítem «blacklist»): su listado es propio; los motivos (filtro) y la reactivación los comparte con la ficha.
+acceso_blacklist = Depends(require_submodulo("recruiting", "blacklist"))
+acceso_motivos_blacklist = _acceso_a_alguno("gestion_busquedas", "candidatos", "blacklist")
+acceso_candidatos_o_blacklist = _acceso_a_alguno("candidatos", "blacklist")
 
 
 @router.get(
@@ -1149,7 +1153,7 @@ async def listar_motivos_descarte(
     "/blacklist/motivos",
     response_model=List[MotivoBlacklistResponse],
     operation_id="recruiting_blacklist_motivos",
-    dependencies=[acceso_pipeline_o_candidatos],
+    dependencies=[acceso_motivos_blacklist],
 )
 async def listar_motivos_blacklist(db: Session = Depends(get_db)):
     """Motivos de Blacklist del catálogo, en su orden de presentación (combo de la ficha y filtro de la Blacklist)."""
@@ -1160,7 +1164,7 @@ async def listar_motivos_blacklist(db: Session = Depends(get_db)):
     "/blacklist",
     response_model=BlacklistPagina,
     operation_id="recruiting_blacklist_listar",
-    dependencies=[acceso_candidatos],
+    dependencies=[acceso_blacklist],
 )
 async def listar_blacklist(
     busqueda: Optional[str] = Query(None, max_length=255, description="Nombre, apellido, email, DNI, teléfono o código"),
@@ -1203,7 +1207,7 @@ async def agregar_a_blacklist(
     response_model=CandidatoResponse,
     operation_id="recruiting_candidatos_blacklist_quitar",
     responses=responde(404, 409),
-    dependencies=[acceso_candidatos],
+    dependencies=[acceso_candidatos_o_blacklist],
 )
 async def quitar_de_blacklist(
     candidato_id: uuid.UUID,

@@ -31,7 +31,7 @@ export default async function globalSetup(): Promise<void> {
 
   // 4) Sesión de cada usuario (mismo formulario de login que cualquier persona).
   const navegador = await chromium.launch({ channel: 'msedge' })
-  for (const clave of ['admin', 'autorizado', 'sinPermiso', 'externo'] as const) {
+  for (const clave of ['admin', 'autorizado', 'sinPermiso', 'externo', 'blacklistCon', 'blacklistSin'] as const) {
     const contexto = await navegador.newContext({ baseURL: URL_FRONTEND })
     const pagina = await contexto.newPage()
     await ingresar(pagina, semilla.usuarios[clave])

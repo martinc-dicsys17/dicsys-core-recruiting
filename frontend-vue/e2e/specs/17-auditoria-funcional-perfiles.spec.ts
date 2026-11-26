@@ -83,7 +83,7 @@ test.beforeAll(async () => {
   const g = existente ?? (await admin.post<{ id: string }>('/permisos/grupos', { nombre: 'RECLUTADOR', descripcion: `QA ${PREFIJO}` }))
   await admin.put(
     `/permisos/grupos/${g.id}/permisos`,
-    permisos('recruiting', 'recruiting.dashboard', 'recruiting.candidatos', 'recruiting.oportunidades', 'recruiting.gestion_busquedas', 'recruiting.parametros'),
+    permisos('recruiting', 'recruiting.dashboard', 'recruiting.candidatos', 'recruiting.oportunidades', 'recruiting.gestion_busquedas', 'recruiting.parametros', 'recruiting.blacklist'),
   )
   // EXTERNOS (ya existe en la semilla, solo con Candidatos): la configuración de trabajo real suma Dashboard, Búsquedas y Pipeline
   const { grupos } = await admin.get<{ grupos: { id: string; nombre: string }[] }>('/permisos/grupos')

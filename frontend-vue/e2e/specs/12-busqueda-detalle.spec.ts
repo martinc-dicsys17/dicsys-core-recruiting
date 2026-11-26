@@ -107,17 +107,17 @@ test.describe('sin permiso', () => {
 test.describe('usuario externo sin la búsqueda asignada', () => {
   test.use({ storageState: estadoDe('externo') })
 
-  // La semilla da al grupo EXTERNOS solo «Candidatos»; para llegar a la pantalla necesita el ítem de Búsquedas (en uso
+  // La semilla da al grupo EXTERNOS solo «Candidatos» y «Blacklist»; para llegar a la pantalla necesita el ítem de Búsquedas (en uso
   // real lo tiene). Se agrega durante esta prueba y se devuelve el grupo a como estaba.
   let grupoExternos = ''
   const permisosExternos = (...modulos: string[]) => ({ permisos: modulos.map((modulo) => ({ modulo, tiene_acceso: true })) })
   test.beforeAll(async () => {
     const { grupos } = await api.get<{ grupos: { id: string; nombre: string }[] }>('/permisos/grupos')
     grupoExternos = grupos.find((g) => g.nombre === 'EXTERNOS')!.id
-    await api.put(`/permisos/grupos/${grupoExternos}/permisos`, permisosExternos('recruiting', 'recruiting.candidatos', 'recruiting.oportunidades'))
+    await api.put(`/permisos/grupos/${grupoExternos}/permisos`, permisosExternos('recruiting', 'recruiting.candidatos', 'recruiting.blacklist', 'recruiting.oportunidades'))
   })
   test.afterAll(async () => {
-    await api.put(`/permisos/grupos/${grupoExternos}/permisos`, permisosExternos('recruiting', 'recruiting.candidatos'))
+    await api.put(`/permisos/grupos/${grupoExternos}/permisos`, permisosExternos('recruiting', 'recruiting.candidatos', 'recruiting.blacklist'))
   })
 
   test('la API responde 403 y, como la pantalla anterior, vuelve al listado con el aviso', async ({ page, monitor }) => {
@@ -366,7 +366,7 @@ test.describe('búsqueda Ganada', () => {
 test.describe('usuario EXTERNO con la búsqueda asignada: carga de CV', () => {
   test.use({ storageState: estadoDe('externo') })
 
-  // La semilla da al grupo EXTERNOS solo «Candidatos»: se le habilita «Búsquedas» durante estas pruebas y se restituye.
+  // La semilla da al grupo EXTERNOS solo «Candidatos» y «Blacklist»: se le habilita «Búsquedas» durante estas pruebas y se restituye.
   // Los datos salen del propio backend: la búsqueda se crea y se asigna al usuario externo de la semilla por la API real.
   const EMAIL_CV = `cv.externo.${SUFIJO}@example.com`
   let grupoExternos = ''
@@ -375,7 +375,7 @@ test.describe('usuario EXTERNO con la búsqueda asignada: carga de CV', () => {
   test.beforeAll(async () => {
     const { grupos } = await api.get<{ grupos: { id: string; nombre: string }[] }>('/permisos/grupos')
     grupoExternos = grupos.find((g) => g.nombre === 'EXTERNOS')!.id
-    await api.put(`/permisos/grupos/${grupoExternos}/permisos`, permisosExternos('recruiting', 'recruiting.candidatos', 'recruiting.oportunidades'))
+    await api.put(`/permisos/grupos/${grupoExternos}/permisos`, permisosExternos('recruiting', 'recruiting.candidatos', 'recruiting.blacklist', 'recruiting.oportunidades'))
     asignada = await api.post<Creada>('/recruiting/oportunidades', {
       cliente: 'Cliente Externo CV E2E',
       titulo: `Externo CV ${SUFIJO}`,
@@ -390,7 +390,7 @@ test.describe('usuario EXTERNO con la búsqueda asignada: carga de CV', () => {
     await api.put(`/recruiting/oportunidades/${asignada.id}/externo`, { externo_id: externo.id })
   })
   test.afterAll(async () => {
-    await api.put(`/permisos/grupos/${grupoExternos}/permisos`, permisosExternos('recruiting', 'recruiting.candidatos'))
+    await api.put(`/permisos/grupos/${grupoExternos}/permisos`, permisosExternos('recruiting', 'recruiting.candidatos', 'recruiting.blacklist'))
   })
 
   test('ve «Nuevo Candidato» y «Cargar CV» y no ve Smart Matching', async ({ page }) => {

@@ -36,9 +36,9 @@ individual (con modal de comparación si el email ya existe con otro CV), carga 
 | `GET /candidatos/permisos`, `GET /candidatos/perfiles-puesto` | Acciones habilitadas del usuario y perfiles para el combo «Puesto» |
 | `GET /skills`, `/habilidades`, `/niveles-seniority`, `/provincias`, `/ciudades` | Catálogos de solo lectura para los combos (su ABM es de Parámetros) |
 | `POST /candidatos/{id}/blacklist` (`recruiting_candidatos_blacklist_agregar`) | Ingresa el candidato a la Blacklist con `motivo_blacklist_id` (400 si el motivo no existe, 409 si ya estaba) |
-| `DELETE /candidatos/{id}/blacklist` (`recruiting_candidatos_blacklist_quitar`) | Lo reactiva; conserva el motivo del último ingreso (409 si no estaba) |
-| `GET /blacklist` (`recruiting_blacklist_listar`) | Candidatos en Blacklist, paginado, con `busqueda` (también por teléfono) y `motivo_id` |
-| `GET /blacklist/motivos` | Catálogo de motivos (Candidatos o Pipeline); su ABM es de Parámetros |
+| `DELETE /candidatos/{id}/blacklist` (`recruiting_candidatos_blacklist_quitar`) | Lo reactiva; conserva el motivo del último ingreso (409 si no estaba). Candidatos o Blacklist |
+| `GET /blacklist` (`recruiting_blacklist_listar`) | Candidatos en Blacklist, paginado, con `busqueda` (también por teléfono) y `motivo_id`. Exige `recruiting.blacklist` |
+| `GET /blacklist/motivos` | Catálogo de motivos (Candidatos, Pipeline o Blacklist); su ABM es de Parámetros |
 
 ### Reglas
 
@@ -85,6 +85,10 @@ Personas no entrevistables. Esquema: `recruiting_candidatos.is_blacklist` (NOT N
   email (también desde una búsqueda), la subida de CV a su ficha y «actualizar» un caso de CV duplicado.
 - **Pantallas Vue**: la ficha pide el motivo y, al guardar, vuelve a la grilla con sus filtros y página; la pantalla
   Blacklist (`/v2/recruiting/blacklist`) lista, busca, filtra por motivo y reactiva.
+- **Permiso**: la pantalla es el ítem `blacklist` del registry (`recruiting.blacklist`): se asigna por grupo en
+  Configuración → Permisos, el menú la muestra solo con ese permiso y lo exigen `/recruiting/blacklist` (la URL del
+  menú, que redirige a `/v2`), `/v2/recruiting/blacklist` y `GET /blacklist`. Ingresar a la Blacklist sigue siendo de
+  la ficha (`recruiting.candidatos`).
 
 ### Dependencias propias de la carga de CV
 

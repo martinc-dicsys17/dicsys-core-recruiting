@@ -26,7 +26,7 @@ pytestmark = pytest.mark.integration
 
 URL_LISTADO = "/api/v1/recruiting/blacklist"
 URL_MOTIVOS = "/api/v1/recruiting/blacklist/motivos"
-PERMISOS = ["recruiting", "recruiting.candidatos"]
+PERMISOS = ["recruiting", "recruiting.candidatos", "recruiting.blacklist"]
 MOTIVOS = ["Conducta inapropiada", "Datos falsos en el CV", "Abandono del proceso"]
 
 
@@ -345,6 +345,69 @@ def test_los_motivos_se_leen_con_el_item_candidatos(client, empresa, reclutador,
     respuesta = client.get(URL_MOTIVOS, headers=auth_headers(reclutador, empresa))
     assert respuesta.status_code == 200
     assert [m["motivo"] for m in respuesta.json()] == MOTIVOS
+
+
+# --- Ítem de menú y permiso propio «recruiting.blacklist» -----------------------------------------------------------
+
+
+def test_el_listado_exige_el_item_blacklist(client, empresa, usuario_con_grupo, candidato, motivos):
+    solo_candidatos = usuario_con_grupo(permisos=["recruiting", "recruiting.candidatos"])
+    headers = auth_headers(solo_candidatos, empresa)
+    c = candidato(empresa)
+
+    assert client.get(URL_LISTADO, headers=headers).status_code == 403
+    # La ficha de Candidatos sigue operando igual sin el ítem
+    assert client.get(URL_MOTIVOS, headers=headers).status_code == 200
+    _bloquear(client, headers, c, 1)
+    assert client.delete(url(c.id), headers=headers).status_code == 200
+
+
+def test_con_solo_el_item_blacklist_lista_filtra_y_reactiva(client, empresa, reclutador, usuario_con_grupo, candidato, motivos):
+    solo_blacklist = usuario_con_grupo(permisos=["recruiting", "recruiting.blacklist"])
+    headers = auth_headers(solo_blacklist, empresa)
+    c = candidato(empresa)
+    _bloquear(client, auth_headers(reclutador, empresa), c, 1)
+
+    assert [i["id"] for i in client.get(URL_LISTADO, headers=headers).json()["items"]] == [str(c.id)]
+    assert client.get(URL_MOTIVOS, headers=headers).status_code == 200
+    assert client.delete(url(c.id), headers=headers).status_code == 200
+    # Ingresar a la Blacklist sigue siendo de la ficha (ítem Candidatos)
+    assert client.post(url(c.id), json={"motivo_blacklist_id": 1}, headers=headers).status_code == 403
+
+
+def test_blacklist_aparece_en_permisos_y_se_guarda_por_grupo(client, data_factory, empresa):
+    admin = data_factory.usuario(rol="admin")
+    data_factory.asignar_empresa(admin, empresa)
+    headers = auth_headers(admin, empresa)
+    detalle = client.get("/api/v1/permisos/modulos/detalle", headers=headers).json()
+    recruiting = next(m for m in detalle if m["codigo"] == "recruiting")
+    assert {"codigo": "blacklist", "nombre": "Blacklist"}.items() <= next(
+        i for i in recruiting["items"] if i["codigo"] == "blacklist"
+    ).items()
+
+    grupo = data_factory.grupo(nombre=f"Recruiting {uuid.uuid4().hex[:6]}")
+    url_permisos = f"/api/v1/permisos/grupos/{grupo.id}/permisos"
+    for habilitado in (True, False):
+        cuerpo = {"permisos": [{"modulo": "recruiting", "tiene_acceso": True},
+                               {"modulo": "recruiting.blacklist", "tiene_acceso": habilitado}]}
+        assert client.put(url_permisos, json=cuerpo, headers=headers).status_code == 200
+        guardados = {p["modulo"]: p["tiene_acceso"] for p in client.get(f"/api/v1/permisos/grupos/{grupo.id}", headers=headers).json()["permisos"]}
+        assert guardados["recruiting.blacklist"] is habilitado
+
+
+@pytest.mark.parametrize("permisos, visible", [
+    (["recruiting", "recruiting.candidatos", "recruiting.blacklist"], True),
+    (["recruiting", "recruiting.candidatos"], False),
+])
+def test_el_menu_muestra_blacklist_segun_el_grupo(client, empresa, usuario_con_grupo, permisos, visible):
+    headers = auth_headers(usuario_con_grupo(permisos=permisos), empresa)
+    menus = client.get("/api/v1/menus", headers=headers).json()["items"]
+    items = {i["codigo"]: i for i in next(m for m in menus if m["codigo"] == "recruiting")["items"]}
+
+    assert "candidatos" in items
+    assert ("blacklist" in items) is visible
+    if visible:
+        assert items["blacklist"]["ruta"] == "recruiting.blacklist"
 
 
 # --- Exclusión: grilla general y candidatos compatibles ---------------------------------------------------------------

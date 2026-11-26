@@ -24,11 +24,9 @@ MARCADOR_BOOTSTRAP = '<script id="dicsys-bootstrap" type="application/json">null
 # Pantallas de la nueva interfaz, por codigo de menu. Cada una aparece en el menu lateral
 # con el estandar visual de pantallas Vue (fondo verde suave + etiqueta "VUE").
 # 'ruta' es la ruta del router de Vue (frontend-vue/src/router/index.ts).
-PANTALLAS_VUE = {
-    'recruiting': [
-        {'nombre': 'Blacklist', 'icono': 'user-x', 'ruta': 'recruiting/blacklist'},
-    ],
-}
+# Ojo: estas pantallas no tienen permiso propio (las ve cualquiera con el modulo). Una pantalla con permiso por grupo
+# va como item del registry del backend y en ENDPOINTS_MIGRADOS_A_VUE (como Blacklist).
+PANTALLAS_VUE = {}
 
 # Items del menu de siempre cuya pantalla ya es Vue: se muestran con el mismo verde que las pantallas Vue.
 # Se identifican por el endpoint de Flask del item (la url que arma el menu).
@@ -37,6 +35,7 @@ ENDPOINTS_MIGRADOS_A_VUE = {
     'recruiting.oportunidades',
     'recruiting.gestion_busquedas',
     'recruiting.parametros',
+    'recruiting.blacklist',
 }
 
 HTML_SIN_COMPILAR = (
@@ -193,6 +192,13 @@ def spa_pipeline(id=None):
     """Pipeline (vista global, seleccion individual y el Pipeline de una busqueda) exige el mismo item de menu que sus
     URL originales (/recruiting/gestion-busquedas, /recruiting/asignar-candidato -la que arma el menu- y
     /recruiting/oportunidades/<id>/pipeline)."""
+    return _servir_spa()
+
+
+@vue_app_bp.route('/recruiting/blacklist')
+@require_permiso('recruiting.blacklist')
+def spa_blacklist():
+    """Blacklist exige su item de menu, como su URL del menu (/recruiting/blacklist)."""
     return _servir_spa()
 
 

@@ -12,6 +12,8 @@ const APELLIDOS = ['Acosta', 'Benitez', 'Cabrera', 'Duarte', 'Escobar', 'Funes',
 const SENIORITY = ['Trainee', 'Junior', 'Semi Senior', 'Senior']
 const PUESTOS = ['Desarrollador Backend', 'QA Tester / Automation', 'Desarrollador Frontend', 'DevOps Engineer']
 export const TOTAL_CANDIDATOS_MASIVOS = 105
+export const GRUPO_CON_BLACKLIST = 'Recruiting CON Blacklist E2E'
+export const GRUPO_SIN_BLACKLIST = 'Recruiting SIN Blacklist E2E'
 
 interface Skill {
   nombre: string
@@ -28,9 +30,13 @@ export async function sembrar(): Promise<Semilla> {
     await admin.put(`/permisos/grupos/${g.id}/permisos`, permisos(...modulos))
     return g.id
   }
-  const gRecruiters = await grupo('Recruiters E2E', ['recruiting', 'recruiting.dashboard', 'recruiting.candidatos', 'recruiting.oportunidades', 'recruiting.gestion_busquedas'])
+  const gRecruiters = await grupo('Recruiters E2E', ['recruiting', 'recruiting.dashboard', 'recruiting.candidatos', 'recruiting.oportunidades', 'recruiting.gestion_busquedas', 'recruiting.blacklist'])
   const gSinPermiso = await grupo('Sin candidatos E2E', ['recruiting', 'recruiting.dashboard'])
-  const gExternos = await grupo('EXTERNOS', ['recruiting', 'recruiting.candidatos'])
+  const gExternos = await grupo('EXTERNOS', ['recruiting', 'recruiting.candidatos', 'recruiting.blacklist'])
+  // Dos grupos iguales salvo el ítem Blacklist (19-permiso-blacklist.spec.ts)
+  const RECRUITING_COMPLETO = ['recruiting', 'recruiting.dashboard', 'recruiting.candidatos', 'recruiting.oportunidades', 'recruiting.gestion_busquedas', 'recruiting.parametros']
+  const gConBlacklist = await grupo(GRUPO_CON_BLACKLIST, [...RECRUITING_COMPLETO, 'recruiting.blacklist'])
+  const gSinBlacklist = await grupo(GRUPO_SIN_BLACKLIST, RECRUITING_COMPLETO)
   const usuario = async (email: string, nombre: string, grupoId: string) => {
     await admin.post('/usuarios', { email, nombre, apellido: 'E2E', password: CLAVE, rol: 'usuario', grupo_ids: [grupoId] })
     return { email, password: CLAVE, estado: nombre }
@@ -40,6 +46,8 @@ export async function sembrar(): Promise<Semilla> {
     autorizado: await usuario('reclutador.e2e@dicsys.com', 'Reclutador', gRecruiters),
     sinPermiso: await usuario('sinpermiso.e2e@dicsys.com', 'SinPermiso', gSinPermiso),
     externo: await usuario('externo.e2e@dicsys.com', 'Externo', gExternos),
+    blacklistCon: await usuario('e2e_blacklist_con@dicsys.com', 'e2e_blacklist_con', gConBlacklist),
+    blacklistSin: await usuario('e2e_blacklist_sin@dicsys.com', 'e2e_blacklist_sin', gSinBlacklist),
   }
 
   // ---- Catálogos reales de la migración ----

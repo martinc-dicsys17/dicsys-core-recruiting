@@ -57,8 +57,10 @@ Tailwind CSS 4 - Pinia (sesion) - TanStack Query (datos de servidor) - iconos Lu
 - Flask (`frontend/modulos/vue_app/app_module.py`) sirve ese `index.html` en `/v2/<ruta>`,
   detras del mismo `login_required` y la misma sesion de siempre, e inyecta en el HTML los
   datos de sesion (usuario, empresa, menu) en `<script id="dicsys-bootstrap">`.
-- El acceso en el menu lateral actual sale de `PANTALLAS_VUE` (mismo archivo) y se dibuja en
-  `core/base.html` con el estandar visual de pantallas Vue: fondo verde suave y linea verde. Los items de siempre cuya pantalla ya es Vue
+- El acceso en el menu lateral actual es un item del registry del backend (con su permiso por grupo) cuya `ruta` es un
+  endpoint de Flask que exige el permiso y redirige a `/v2` (como Blacklist: `recruiting.blacklist`); con el endpoint en
+  `ENDPOINTS_MIGRADOS_A_VUE` se dibuja en `core/base.html` con el estandar visual de pantallas Vue: fondo verde suave y
+  linea verde. `PANTALLAS_VUE` (hoy vacio) es solo para accesos sin permiso propio. Los items de siempre cuya pantalla ya es Vue
   (por ejemplo «Candidatos») usan ese mismo verde cuando estan activos (la grilla y la ficha); lo decide `AppSidebar.vue`
   comparando la url del item con la ruta de la SPA, asi que una pantalla migrada nueva no necesita configuracion.
 
@@ -89,7 +91,9 @@ src/
 ## Agregar una pantalla
 
 1. Crear `src/modules/<modulo>/<pantalla>/` y registrar la ruta en `src/router/index.ts`.
-2. Agregarla a `PANTALLAS_VUE` en `frontend/modulos/vue_app/app_module.py` para que aparezca en el menu.
+2. Para el menu y el permiso, como Blacklist: item en el registry del modulo (`backend/modules/<modulo>/__init__.py`),
+   endpoint de Flask con `require_permiso` que redirige a `/v2`, ruta especifica con el mismo permiso en
+   `frontend/modulos/vue_app/app_module.py` y el endpoint en `ENDPOINTS_MIGRADOS_A_VUE`.
 3. `npm run build`.
 
 ## Pendiente de definir

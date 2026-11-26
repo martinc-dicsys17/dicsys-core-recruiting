@@ -53,7 +53,7 @@
   nuevo (Vue 3, `frontend-vue/`), tomando como referencia la implementación de Blacklist
   (`frontend-vue/src/modules/recruiting/blacklist/`): mismo stack (TypeScript, PrimeVue, TanStack Query, Pinia,
   Tailwind), misma estructura por pantalla (`api/`, `composables/`, `components/`), mismos estilos y mismo mecanismo de
-  integración (host `frontend/modulos/vue_app`, entrada en `PANTALLAS_VUE` y compilado en `frontend/static/vue`). Se
+  integración (host `frontend/modulos/vue_app` y compilado en `frontend/static/vue`). Se
   reutiliza lo existente antes de crear algo nuevo. **No se crean pantallas nuevas con Flask/Jinja2/HTMX/Alpine.** Las
   pantallas legacy siguen funcionando como están y se migran solo cuando el usuario lo pide. El diseño de Recruiting
   sigue siendo solo para escritorio (sin mobile-first ni responsive).
