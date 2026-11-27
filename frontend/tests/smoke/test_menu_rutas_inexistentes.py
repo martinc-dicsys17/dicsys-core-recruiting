@@ -4,7 +4,7 @@ import re
 
 import pytest
 
-PAGINA = "/recruiting/dashboard/manager"  # una pantalla Jinja con el menú lateral
+PAGINA = "/recruiting/dashboard/actividad"  # una pantalla Jinja con el menú lateral
 
 
 def _item(codigo, nombre, ruta, items=None):
@@ -36,6 +36,8 @@ URLS_RECRUITING = {
 
 def _pagina(frontend_client, fake_api, menus):
     fake_api.respond("GET", "/menus", {"items": menus})
+    # Actividad y avisos pide sus datos: con un error se dibuja igual, con el menú lateral (lo que se prueba acá)
+    fake_api.respond("GET", "/recruiting/dashboard", {"detail": "sin datos"}, 500)
     with frontend_client.session_transaction() as session:
         session["token"] = "test-token"
         session["user"] = {"id": "user-id", "email": "dev@example.com", "nombre": "Dev", "rol": "admin"}

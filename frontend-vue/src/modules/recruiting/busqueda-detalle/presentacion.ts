@@ -91,7 +91,8 @@ export function formularioDesde(d: Oportunidad): FormularioBusqueda {
     titulo: d.titulo || '',
     puesto: d.puesto || '',
     cliente: d.cliente || '',
-    area: d.area || 'Operaciones / IT',
+    // vacía si la búsqueda no tiene área: guardar sin tocarla no la cambia
+    area: d.area || '',
     seniority: d.seniority || 'Senior',
     modalidad: sinTildesCatalogo(d.modalidad) || 'Remoto',
     vacantes: d.vacantes || 1,

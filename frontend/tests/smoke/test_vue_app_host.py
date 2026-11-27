@@ -81,8 +81,9 @@ def test_el_menu_actual_muestra_el_acceso_vue_sin_alterar_los_items_existentes(f
     fake_api.respond("GET", "/menus", MENUS)
     _iniciar_sesion(frontend_client)
 
-    # Una pantalla que sigue siendo Jinja (Parámetros ya es Vue y su URL de siempre redirige a /v2)
-    html = frontend_client.get("/recruiting/dashboard/manager").get_data(as_text=True)
+    # Una pantalla que sigue siendo Jinja (Actividad y avisos); con un error de sus datos se dibuja igual, con el menú
+    fake_api.respond("GET", "/recruiting/dashboard", {"detail": "sin datos"}, 500)
+    html = frontend_client.get("/recruiting/dashboard/actividad").get_data(as_text=True)
 
     assert 'href="/recruiting/candidatos"' in html
     assert 'href="/v2/recruiting/blacklist"' not in html
@@ -98,8 +99,9 @@ def test_el_menu_oculta_blacklist_si_el_grupo_no_tiene_el_item(frontend_client, 
     """El menú lo arma el backend (GET /menus) según los permisos del grupo: sin el ítem, no hay acceso a Blacklist."""
     fake_api.respond("GET", "/menus", {"items": [{**MENUS["items"][0], "items": MENUS["items"][0]["items"][:1]}]})
     _iniciar_sesion(frontend_client)
+    fake_api.respond("GET", "/recruiting/dashboard", {"detail": "sin datos"}, 500)
 
-    html = frontend_client.get("/recruiting/dashboard/manager").get_data(as_text=True)
+    html = frontend_client.get("/recruiting/dashboard/actividad").get_data(as_text=True)
 
     assert 'href="/recruiting/candidatos"' in html
     assert "/recruiting/blacklist" not in html

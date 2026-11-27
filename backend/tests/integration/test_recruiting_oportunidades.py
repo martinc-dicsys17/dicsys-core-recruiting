@@ -398,6 +398,66 @@ def test_un_tipo_o_vacantes_vacios_en_la_edicion_no_cambian_nada(client, admin, 
     assert (respuesta.json()["tipo"], respuesta.json()["vacantes"]) == ("Potencial", 3)
 
 
+# --- Área (texto libre en recruiting_oportunidades.area) -------------------------------------------------------------
+
+
+def test_el_alta_guarda_el_area_elegida_y_sin_area_usa_la_de_siempre(client, admin, empresa):
+    elegida = client.post(URL, headers=auth_headers(admin, empresa), json=alta(area="Datos & Analytics"))
+    sin_area = client.post(URL, headers=auth_headers(admin, empresa), json=alta())
+    vacia = client.post(URL, headers=auth_headers(admin, empresa), json=alta(area="   "))
+
+    assert elegida.status_code == sin_area.status_code == vacia.status_code == 201
+    assert elegida.json()["area"] == "Datos & Analytics"
+    assert sin_area.json()["area"] == vacia.json()["area"] == "Operaciones / IT"
+    # se conserva al volver a abrir la búsqueda
+    ficha = client.get(f"{URL}/{elegida.json()['id']}", headers=auth_headers(admin, empresa)).json()
+    assert ficha["area"] == "Datos & Analytics"
+
+
+def test_el_area_nueva_se_guarda_sin_tildes_ni_espacios_de_mas(client, admin, empresa):
+    cuerpo = client.post(
+        URL, headers=auth_headers(admin, empresa), json=alta(area="  Administración   y  Diseño ")
+    ).json()
+    assert cuerpo["area"] == "Administracion y Diseño"
+
+
+def test_la_edicion_cambia_el_area_y_se_conserva_al_reabrir(client, admin, empresa, busqueda):
+    guardada = busqueda(empresa, area="Operaciones / IT")
+    url = f"{URL}/{guardada.id}"
+
+    editada = client.put(url, headers=auth_headers(admin, empresa), json={"area": " Comercial  Cono Sur "})
+    assert editada.status_code == 200 and editada.json()["area"] == "Comercial Cono Sur"
+    assert client.get(url, headers=auth_headers(admin, empresa)).json()["area"] == "Comercial Cono Sur"
+
+    # otra edición sin el campo, o con el área vacía, no la toca
+    client.put(url, headers=auth_headers(admin, empresa), json={"rango": "1000"})
+    client.put(url, headers=auth_headers(admin, empresa), json={"area": "  "})
+    assert client.get(url, headers=auth_headers(admin, empresa)).json()["area"] == "Comercial Cono Sur"
+
+
+def test_un_area_historica_sin_cambios_se_conserva_tal_cual(client, admin, empresa, busqueda, db_session):
+    """Compatibilidad: el formulario de edición reenvía el área guardada; una histórica con tildes no se reescribe."""
+    guardada = busqueda(empresa, area="Administración")
+    cuerpo = client.put(
+        f"{URL}/{guardada.id}", headers=auth_headers(admin, empresa), json={"area": "Administración", "rango": "5"}
+    ).json()
+    assert cuerpo["area"] == "Administración"
+    historica_nula = busqueda(empresa)
+    historica_nula.area = None  # búsquedas anteriores sin área
+    db_session.flush()
+    assert client.get(f"{URL}/{historica_nula.id}", headers=auth_headers(admin, empresa)).json()["area"] is None
+
+
+def test_el_externo_no_edita_el_area_ni_la_de_otra_empresa(client, admin, externo, empresa, busqueda, data_factory):
+    asignada = busqueda(empresa, area="Operaciones / IT", externo=externo)
+    respuesta = client.put(f"{URL}/{asignada.id}", headers=auth_headers(externo, empresa), json={"area": "Otra"})
+    assert respuesta.status_code == 403
+
+    ajena = busqueda(data_factory.empresa(), area="Operaciones / IT")
+    respuesta = client.put(f"{URL}/{ajena.id}", headers=auth_headers(admin, empresa), json={"area": "Otra"})
+    assert respuesta.status_code == 404
+
+
 def test_la_descripcion_vacia_la_borra(client, admin, empresa, busqueda):
     guardada = busqueda(empresa, descripcion="Algo")
     cuerpo = client.put(f"{URL}/{guardada.id}", headers=auth_headers(admin, empresa), json={"descripcion": " "}).json()

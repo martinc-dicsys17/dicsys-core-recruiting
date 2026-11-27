@@ -221,8 +221,8 @@ async def obtener_metricas_dashboard(
     current_user: Usuario = Depends(get_current_user),
 ):
     """Métricas del Dashboard de Recruiting (tiempo de cierre, embudo, aceptación de ofertas y cancelación) de la
-    empresa activa, por período, área y seniority. Exige el ítem Dashboard; la cuenta admin@admin.com usa el Manager
-    Dashboard y recibe 403."""
+    empresa activa, por período, área y seniority. Exige el ítem Dashboard; el rol Administrador (Manager Dashboard)
+    recibe además el volumen de búsquedas y los ingresos por mes."""
     return MetricasDashboardService.obtener(db, empresa_id, current_user, filtros)
 
 

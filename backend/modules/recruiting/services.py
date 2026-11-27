@@ -708,6 +708,16 @@ def _sin_tildes_conservando_enie(nombre: str) -> str:
     return unicodedata.normalize("NFC", "".join(resultado))
 
 
+# Área de una búsqueda: texto libre en recruiting_oportunidades.area (todavía sin catálogo)
+AREA_POR_DEFECTO = "Operaciones / IT"
+
+
+def _area_nueva(texto: Optional[str]) -> Optional[str]:
+    """Área escrita por el usuario: espacios colapsados y sin tildes (dato nuevo); vacía es None."""
+    area = " ".join((texto or "").split())
+    return _sin_tildes_conservando_enie(area) if area else None
+
+
 # ---------------------------------------------------------------------------
 # Catálogos de solo lectura que usa el formulario de Candidatos (el ABM es de Parámetros)
 # ---------------------------------------------------------------------------
@@ -5502,7 +5512,8 @@ class OportunidadService:
             fecha_asignacion=utc_now() if (recruiter_nombre or recruiter_id) else None,
             fecha_creacion=fecha_hoy(),
             puesto=OportunidadService._validar_puesto(db, datos.puesto),
-            area=(datos.area or "").strip() or "Operaciones / IT",
+            # Sin área elegida, la de siempre; la elegida se guarda tal cual la escribió el usuario (normalizada)
+            area=_area_nueva(datos.area) or AREA_POR_DEFECTO,
             seniority=(datos.seniority or "").strip() or "Senior",
             modalidad=(datos.modalidad or "").strip() or "Remoto",
             vacantes=datos.vacantes or 1,
@@ -5564,6 +5575,13 @@ class OportunidadService:
             cambios["puesto"] = OportunidadService._validar_puesto(db, cambios["puesto"], actual=solicitud.puesto)
         if "descripcion" in cambios:
             cambios["descripcion"] = (cambios["descripcion"] or "").strip() or None
+        if "area" in cambios:
+            # Vacía no cambia el área; sin cambios se conserva tal cual (las históricas pueden tener tildes)
+            escrita = " ".join((cambios["area"] or "").split())
+            if not escrita or escrita == " ".join((solicitud.area or "").split()):
+                cambios.pop("area")
+            else:
+                cambios["area"] = _area_nueva(escrita)
 
         if "recruiter_nombre" in cambios:
             nuevo = " ".join((cambios["recruiter_nombre"] or "").split())

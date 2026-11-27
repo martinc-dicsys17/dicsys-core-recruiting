@@ -41,6 +41,7 @@ test.describe('usuario autorizado', () => {
     await abrir(page)
     await expect(page.locator('#titulo')).toHaveValue('')
     await expect(page.locator('#cliente')).toHaveValue('')
+    await expect(page.locator('#area')).toHaveValue('Operaciones / IT')
     await expect(page.locator('#tipo')).toHaveValue('Efectiva')
     await expect(page.locator('#prioridad')).toHaveValue('Alta')
     await expect(page.locator('#seniority')).toHaveValue('Senior')
@@ -157,12 +158,12 @@ test.describe('usuario autorizado', () => {
     await expect(page).toHaveURL(/\/recruiting\/oportunidades/)
 
     const cuerpo = JSON.parse(monitor.mutacionesDe(/POST .*\/oportunidades$/)[0]?.cuerpo ?? '{}')
-    expect(cuerpo).toMatchObject({ titulo: t, cliente: 'Cliente E2E', estado: 'Abierta', tipo: 'Efectiva', prioridad: 'Alta', seniority: 'Senior', modalidad: 'Hibrido', vacantes: 1, recruiter_nombre: reclutador, lider_nombre: null, descripcion: null, skills: [], habilidades: [], skills_deseadas: [] })
+    expect(cuerpo).toMatchObject({ titulo: t, cliente: 'Cliente E2E', area: 'Operaciones / IT', estado: 'Abierta', tipo: 'Efectiva', prioridad: 'Alta', seniority: 'Senior', modalidad: 'Hibrido', vacantes: 1, recruiter_nombre: reclutador, lider_nombre: null, descripcion: null, skills: [], habilidades: [], skills_deseadas: [] })
     expect(cuerpo).not.toHaveProperty('puesto')
     expect(cuerpo).not.toHaveProperty('rango')
 
     const [creada] = await buscarEnApi(t)
-    expect(creada).toMatchObject({ titulo: t, cliente: 'Cliente E2E', estado: 'Abierta', tipo: 'Efectiva', vacantes: 1, recruiter_nombre: reclutador })
+    expect(creada).toMatchObject({ titulo: t, cliente: 'Cliente E2E', area: 'Operaciones / IT', estado: 'Abierta', tipo: 'Efectiva', vacantes: 1, recruiter_nombre: reclutador })
   })
 
   test('alta completa: todos los campos viajan y se guardan', async ({ page }) => {
@@ -173,6 +174,7 @@ test.describe('usuario autorizado', () => {
     await page.locator('#puesto').selectOption({ index: 1 })
     const puesto = await page.locator('#puesto').inputValue()
     await page.locator('#cliente').fill('Cliente Completo E2E')
+    await page.locator('#area').fill('  Datos &  Analytics E2E ')
     await page.locator('#lider').selectOption({ index: 1 })
     const lider = await page.locator('#lider').inputValue()
     await page.locator('#reclutador').selectOption({ index: 1 })
@@ -195,10 +197,22 @@ test.describe('usuario autorizado', () => {
     await expect(page).toHaveURL(/\/recruiting\/oportunidades/)
 
     const [creada] = await buscarEnApi(t)
-    expect(creada).toMatchObject({ titulo: t, tipo: 'Potencial', puesto, cliente: 'Cliente Completo E2E', lider_nombre: lider, recruiter_nombre: reclutador, vacantes: 3, prioridad: 'Critica', seniority: 'Lead', modalidad: 'Presencial', rango: '$ 2.000.000 - $ 3.500.000', descripcion: 'Descripcion E2E' })
+    expect(creada).toMatchObject({ titulo: t, tipo: 'Potencial', puesto, cliente: 'Cliente Completo E2E', area: 'Datos & Analytics E2E', lider_nombre: lider, recruiter_nombre: reclutador, vacantes: 3, prioridad: 'Critica', seniority: 'Lead', modalidad: 'Presencial', rango: '$ 2.000.000 - $ 3.500.000', descripcion: 'Descripcion E2E' })
     expect(creada?.skills).toEqual([skill])
     expect(creada?.habilidades).toEqual([habilidad])
     expect(creada?.skills_deseadas).toEqual(['Deseada E2E'])
+  })
+
+  test('área vacía: se guarda la de siempre (Operaciones / IT)', async ({ page }) => {
+    const t = titulo('sin-area')
+    await abrir(page)
+    await page.locator('#titulo').fill(t)
+    await page.locator('#cliente').fill('Cliente E2E')
+    await page.locator('#area').fill('')
+    await page.getByTestId('guardar').click()
+    await expect(page.getByText('Oportunidad creada exitosamente.')).toBeVisible()
+    const [creada] = await buscarEnApi(t)
+    expect(creada).toMatchObject({ titulo: t, area: 'Operaciones / IT' })
   })
 
   test('error del backend (título repetido para el cliente): lo muestra y sigue en el formulario', async ({ page, monitor }) => {

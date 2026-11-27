@@ -4,6 +4,8 @@ export interface FormularioBusqueda {
   tipo: string
   puesto: string
   cliente: string
+  /** Área / Negocio: texto libre (recruiting_oportunidades.area). */
+  area: string
   hm: string
   reclutador: string
   vacantes: number | string
@@ -22,6 +24,7 @@ export interface BusquedaCreate {
   titulo: string
   cliente: string
   estado: string
+  area?: string
   puesto?: string
   seniority?: string
   modalidad?: string

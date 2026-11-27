@@ -35,9 +35,11 @@ mover de etapa, descartar y reingresar (con el adjunto, multipart) usan la ruta 
 (`/recruiting/oportunidades/<id>/candidatos/<id>/etapa`). «Ver Detalles» y «Agregar candidato» siguen en Flask.
 Pruebas de sus reglas: `node --test tests/pipeline_reglas.test.mjs`; E2E: `e2e/specs/13-pipeline.spec.ts`.
 **Dashboard Recruiting** (`/v2/recruiting/dashboard`), metricas con datos reales: `/recruiting/dashboard` (Flask) redirige
-ahi conservando `periodo`, `area`, `seniority` y `vista`, salvo la cuenta admin@admin.com, que va a su Manager Dashboard.
-Una sola consulta (`GET /api/v1/recruiting/dashboard/metricas`) alimenta las vistas operativa y gerencial; los graficos
-son HTML/CSS (sin dependencias nuevas) con su vista de tabla. Detalle de las metricas en `docs/modulos/recruiting.md`.
+ahi conservando `periodo`, `area` y `seniority`. El rol de Dicsys Core decide el dashboard: Administrador ve el Manager
+Dashboard (ademas volumen, ingresos, evolucion por mes y «Usuarios externos», segun `gerencial` de la API); Usuario, el normal.
+Periodo: combos Mes o trimestre y Año, cada uno con «Todos» (`periodo=2026-11`, `2026-T4`, `2026`, `todos-11`, `todos-T4` o `todos`); seniority del catalogo de niveles.
+Una sola consulta (`GET /api/v1/recruiting/dashboard/metricas`) alimenta toda la pantalla (sin selector de vistas); los graficos
+son HTML/CSS y SVG para las lineas (sin dependencias nuevas) con su vista de tabla. Detalle de las metricas en `docs/modulos/recruiting.md`.
 Pruebas de sus reglas: `node --test tests/dashboard_metricas.test.mjs`; E2E: `e2e/specs/20-dashboard-metricas.spec.ts`.
 
 ## Stack

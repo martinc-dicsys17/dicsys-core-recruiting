@@ -253,7 +253,7 @@ const qActivos = computed(() => props.datos.q_activos ?? 0)
       </div>
     </div>
 
-    <!-- Modo edición (bloqueado) -->
+    <!-- Modo edición: bloqueado salvo el estado de la búsqueda -->
     <div v-else class="grid sm:grid-cols-2 gap-4 text-sm">
       <fieldset disabled class="contents">
         <div>
@@ -266,16 +266,23 @@ const qActivos = computed(() => props.datos.q_activos ?? 0)
           <label :class="ETIQUETA">Líder / Hiring Manager</label>
           <input v-model="form.lider_nombre" type="text" placeholder="Ej: Martin Israilevich, Maria Jose Padin..." :class="ENTRADA" />
         </div>
-        <div>
-          <label :class="ETIQUETA">Estado de la Búsqueda</label>
-          <select v-model="form.estado" :class="`${ENTRADA} text-dark-700 cursor-pointer`">
-            <option value="Abierta">Abierta</option>
-            <option value="Pre-ingreso">Pre-ingreso</option>
-            <option value="Suspendida">Suspendida</option>
-            <option value="Ganada">Ganada</option>
-            <option value="Cancelada">Cancelada</option>
-          </select>
-        </div>
+      </fieldset>
+      <div>
+        <label for="estado-editar" :class="ETIQUETA">Estado de la Búsqueda</label>
+        <!-- Se guarda al confirmar la edición. Ganada no se elige acá: la cierra el pase de un candidato a Ingreso -->
+        <select
+          id="estado-editar"
+          v-model="form.estado"
+          data-testid="estado-editar"
+          :class="`${ENTRADA} text-dark-700 cursor-pointer`"
+        >
+          <option value="Abierta">Abierta</option>
+          <option value="Pre-ingreso">Pre-ingreso</option>
+          <option value="Suspendida">Suspendida</option>
+          <option value="Cancelada">Cancelada</option>
+        </select>
+      </div>
+      <fieldset disabled class="contents">
         <div>
           <label :class="ETIQUETA">Prioridad</label>
           <select v-model="form.prioridad" :class="`${ENTRADA} text-dark-700 cursor-pointer`">

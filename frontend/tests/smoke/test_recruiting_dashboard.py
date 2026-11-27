@@ -1,6 +1,7 @@
-"""Recruiting → Dashboard: el ítem abre el Dashboard de métricas (pantalla Vue) para todos los perfiles salvo
-admin@admin.com, que sigue en su Manager Dashboard. El Dashboard anterior (/recruiting/dashboard/actividad) renderiza
-lo que devuelve GET /recruiting/dashboard y muestra el error sin datos inventados."""
+"""Recruiting → Dashboard: el ítem abre la pantalla Vue del Dashboard para todos los perfiles; ahí el rol de Dicsys Core
+decide cuál ven (Administrador: Manager Dashboard; Usuario: Dashboard normal; la URL vieja del Manager redirige). El
+Dashboard anterior (/recruiting/dashboard/actividad) renderiza lo que devuelve GET /recruiting/dashboard y muestra el
+error sin datos inventados."""
 
 from urllib.parse import parse_qs, urlsplit
 
@@ -60,7 +61,7 @@ def _sesion(client, fake_api, *permisos, rol="usuario", email="user@example.com"
     fake_api.respond("GET", "/menus", {"items": []})
 
 
-# --- El ítem del menú: Dashboard de métricas para todos, Manager Dashboard para admin@admin.com -----------------------
+# --- El ítem del menú: la pantalla Vue para todos (el rol decide el dashboard en la API) --------- --------------------
 
 
 @pytest.mark.parametrize("ruta", ["/recruiting/", "/recruiting/dashboard"])
@@ -78,7 +79,7 @@ def test_la_redireccion_conserva_los_filtros_de_la_url(frontend_client, fake_api
 
     destino = urlsplit(
         frontend_client.get(
-            "/recruiting/dashboard?periodo=2026-T4&area=Operaciones+%2F+IT&vista=gerencial&_anchor=x"
+            "/recruiting/dashboard?periodo=2026-T4&area=Operaciones+%2F+IT&seniority=Senior&_anchor=x"
         ).headers["Location"]
     )
 
@@ -86,7 +87,7 @@ def test_la_redireccion_conserva_los_filtros_de_la_url(frontend_client, fake_api
     assert parse_qs(destino.query) == {
         "periodo": ["2026-T4"],
         "area": ["Operaciones / IT"],
-        "vista": ["gerencial"],
+        "seniority": ["Senior"],
     }
 
 
@@ -115,14 +116,22 @@ def test_los_perfiles_con_el_item_y_los_otros_administradores_ven_las_metricas(
     assert frontend_client.get(METRICAS_VUE).status_code == 200
 
 
-@pytest.mark.parametrize("ruta", ["/recruiting/", "/recruiting/dashboard", ACTIVIDAD, METRICAS_VUE])
-def test_admin_admin_com_sigue_en_su_manager_dashboard(frontend_client, fake_api, ruta):
-    _sesion(frontend_client, fake_api, rol="admin", email="admin@admin.com")
+@pytest.mark.parametrize("ruta", ["/recruiting/", "/recruiting/dashboard", MANAGER])
+def test_el_rol_administrador_entra_a_la_pantalla_del_dashboard(frontend_client, fake_api, monkeypatch, ruta):
+    """El Manager Dashboard es la misma pantalla Vue (el rol lo decide la API): su URL vieja redirige al Dashboard."""
+    monkeypatch.setattr(vue_app, "_leer_indice", lambda: INDICE_COMPILADO)
+    _sesion(frontend_client, fake_api, rol="admin", email="cualquier.admin@example.com")
 
     respuesta = frontend_client.get(ruta)
+    destino = respuesta.headers["Location"]
+    if ruta == MANAGER:
+        assert destino.endswith("/recruiting/dashboard")
+        destino = frontend_client.get(destino).headers["Location"]
 
-    assert respuesta.status_code == 302 and respuesta.headers["Location"].endswith(MANAGER)
-    assert frontend_client.get(MANAGER).status_code == 200
+    assert respuesta.status_code == 302 and destino.endswith(METRICAS_VUE)
+    assert frontend_client.get(METRICAS_VUE).status_code == 200
+    fake_api.respond("GET", "/recruiting/dashboard", DASHBOARD)
+    assert frontend_client.get(ACTIVIDAD).status_code == 200  # Actividad y avisos (CV duplicados) también
 
 
 @pytest.mark.parametrize("ruta", ["/recruiting/dashboard", ACTIVIDAD, METRICAS_VUE])
@@ -142,7 +151,7 @@ def test_sin_sesion_va_al_login(frontend_client, ruta):
     assert respuesta.status_code == 302 and respuesta.headers["Location"].endswith("/login")
 
 
-# --- Actividad y avisos (el Dashboard anterior) ------------------------------------------------------------------------
+# --- Actividad y avisos (el Dashboard anterior) -----------------------------------------------------------------------
 
 
 def test_muestra_los_indicadores_el_resumen_y_los_avisos(frontend_client, fake_api):

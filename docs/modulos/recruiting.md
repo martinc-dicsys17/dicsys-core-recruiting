@@ -10,7 +10,7 @@ Código: `backend/modules/recruiting/` (`models.py`, `routers.py`, `schemas.py`,
 
 | Ítem | Estado |
 |---|---|
-| Dashboard Recruiting (métricas, Vue; Manager Dashboard para admin@admin.com) | migrado (ver abajo) |
+| Dashboard Recruiting (métricas, Vue; Manager Dashboard para el rol Administrador) | migrado (ver abajo) |
 | Candidatos | migrado (ver abajo) |
 | Búsquedas | migrado (ver abajo) |
 | Pipeline | migrado (ver abajo) |
@@ -19,33 +19,52 @@ Código: `backend/modules/recruiting/` (`models.py`, `routers.py`, `schemas.py`,
 ## Dashboard (`recruiting.dashboard`, `/recruiting/dashboard`)
 
 El ítem «Dashboard Recruiting» abre el **Dashboard de métricas** (pantalla Vue, `/v2/recruiting/dashboard`,
-`frontend-vue/src/modules/recruiting/dashboard/`) para todos los perfiles que tienen el ítem. La única excepción es la
-cuenta **admin@admin.com**, que sigue en su **Manager Dashboard** sin cambios (decisión del 2026-11-26: la excepción es
-el email, no el rol). El dashboard anterior (indicadores del día, avisos y revisión de CV duplicados) sigue en Flask en
-`/recruiting/dashboard/actividad`, enlazado como «Actividad y avisos». Las notificaciones de CV duplicado (campana)
+`frontend-vue/src/modules/recruiting/dashboard/`) para todos los perfiles que tienen el ítem. **Qué dashboard ve cada
+uno lo decide solo el rol de Dicsys Core** (campo «Rol» de Configuración → Usuarios, `core_usuarios.rol`): rol
+**Administrador** → **Manager Dashboard**; rol **Usuario** → **Dashboard normal**. No hay excepciones por email ni por
+cuenta (decisión del 2026-11-27, reemplaza la del 2026-11-26). Todo va en una sola pantalla, sin pestañas, con los
+filtros arriba. El dashboard anterior (indicadores del día, avisos y revisión de CV duplicados) sigue en Flask en
+`/recruiting/dashboard/actividad` («Actividad y avisos»), sin enlace desde el de métricas (se quitó el 2026-11-27).
+Las notificaciones de CV duplicado (campana)
 enlazan a `/recruiting/dashboard?duplicado=<caso>`: con ese parámetro, `/recruiting/dashboard` lleva a «Actividad y
 avisos», que abre el caso (también para las notificaciones ya enviadas).
 
 - **Acceso**: el permiso de siempre, `recruiting.dashboard`, por grupo (Configuración → Permisos); para que lo vean
   todos los perfiles se asigna el ítem a cada grupo. No hay un control aparte. Lo exigen `/recruiting/dashboard`,
   `/recruiting/dashboard/actividad`, `/v2/recruiting/dashboard` y la API.
-- **admin@admin.com**: Flask lo lleva al Manager Dashboard desde `/recruiting/`, `/recruiting/dashboard`,
-  `/recruiting/dashboard/actividad` y `/v2/recruiting/dashboard`, y la API de métricas le responde 403 («Esta cuenta usa
-  el Manager Dashboard de Recruiting.»). Otro usuario con rol admin entra al Dashboard de métricas; el Manager Dashboard
-  sigue protegido por el rol (`require_admin`), como siempre.
+- **Manager Dashboard (rol Administrador)**: las mismas métricas que el Dashboard normal y, además, las gerenciales:
+  volumen de búsquedas por mes (abiertas, cerradas y canceladas; las canceladas por mes de
+  apertura), ingresos concretados por mes, evolución del tiempo promedio de cierre (línea) y de las tasas del embudo
+  (línea), y «Usuarios externos» (resumen, alertas y comparativa: lo que se conserva del Manager Dashboard, con su API
+  `GET /manager-dashboard`, que exige el mismo rol). El backend decide por el rol del usuario, que lee de la base en
+  cada pedido: manda `gerencial` al rol Administrador y `null` al rol Usuario. Cambiar el rol de un usuario cambia su
+  dashboard en el pedido siguiente, sin volver a entrar. Los grupos de permisos no cambian: siguen dando el acceso al
+  ítem y a las demás funciones. `/recruiting/dashboard/manager` redirige al Dashboard; su pantalla Jinja y su proxy se
+  eliminaron.
+- **Formato**: porcentajes con un decimal y tiempos en días enteros; sin datos se muestra «Sin datos» (nunca 0 % ni un
+  error). La tasa de cancelación lleva una nota: puede deberse a decisiones de otras áreas, no a Recruiting.
 - **Alcance**: empresa activa del JWT; el grupo EXTERNOS ve las métricas solo de sus búsquedas asignadas
   (`AlcanceRecruiting`). Los conteos son agregados y no dependen de quién cargó cada candidato (como los contadores del
   embudo de Búsquedas).
-- **Filtros** (en la URL, para compartir la consulta): `periodo` (`2026-11` mes, `2026-T4` trimestre o `2026` año; sin
-  él, el mes actual), `area` y `seniority` (valores existentes en las búsquedas, sin catálogos fijos) y `vista`
-  (`gerencial`; sin ella, la operativa). Las dos vistas usan la misma respuesta.
+- **Filtros** (en la URL, para compartir la consulta): `periodo`, que combina el combo «Mes o trimestre» («Todos los
+  meses», los 12 meses siempre y los trimestres T1 a T4) con el combo Año («Todos los años» y los años con datos, del
+  primero al actual): `2026-11` (noviembre de 2026), `2026-T4` (4.º trimestre de 2026), `2026` (todo 2026), `todos-11`
+  (todos los noviembres), `todos-T4` (los 4.º trimestres de todos los años) y `todos` (todo el historial); sin él, el
+  mes actual.
+  `area` (las opciones son los departamentos de Nómina de la empresa activa, `nomina_departamentos`; el filtro
+  compara con el área de la búsqueda sin distinguir espacios, mayúsculas ni tildes) y `seniority` (catálogo
+  `recruiting_niveles_seniority`, en su orden: la búsqueda guarda el nombre del nivel, sin clave foránea, y se compara
+  sin espacios ni mayúsculas). La pantalla no tiene selector de vistas: muestra todas las métricas en una sola página
+  (un `vista` de un enlace anterior se ignora). Con «Todos los años», los gráficos mensuales van del primer dato al
+  mes actual.
 - **Fechas**: UTC, como `fecha_creacion` y los filtros del Manager Dashboard.
 
 ### API
 
 | Método y ruta | Qué hace |
 |---|---|
-| `GET /dashboard/metricas` (`recruiting_dashboard_metricas`) | Métricas por `periodo`, `area` y `seniority` (422 con un período mal formado). Exige `recruiting.dashboard`; 403 para admin@admin.com |
+| `GET /dashboard/metricas` (`recruiting_dashboard_metricas`) | Métricas por `periodo`, `area` y `seniority` (422 con un período mal formado). Exige `recruiting.dashboard`; `gerencial` (volumen e ingresos por mes) solo para el rol Administrador |
+| `GET /manager-dashboard` (`recruiting_manager_dashboard`) | Análisis de usuarios externos (rol Administrador); lo usa la sección «Usuarios externos» del Manager Dashboard |
 
 Un valor `null` es «Sin datos» (no hay registros que medir), distinto de 0; una métrica con `disponible: false` no se
 puede calcular con el modelo de datos actual. Todo se agrega en la base con un número fijo de consultas.
@@ -177,6 +196,12 @@ Pantallas: listado con filtros (texto, estado, tipo) y paginación del servidor,
 lugar) y, dentro de la ficha, asignar reclutador (del catálogo de Parámetros) o tomar y liberar la búsqueda, asignar o
 quitar el usuario externo, los candidatos de la búsqueda y las sugerencias de Smart Matching con el botón de postular.
 Cancelar una búsqueda es pasarla al estado Cancelada (nunca se borra).
+
+**Área / Negocio** (`recruiting_oportunidades.area`, texto libre, sin catálogo todavía): se carga en el alta (arranca
+con «Operaciones / IT», que es también lo que se guarda si queda vacía) y se edita en la ficha junto con Descripción y
+Skills deseadas (el resto de los datos sigue bloqueado). Un área nueva se guarda con los espacios colapsados y sin
+tildes; en la edición, vacía o sin cambios no modifica la guardada (las históricas se conservan como están). El filtro
+Área del Dashboard la toma de las búsquedas, así que un área nueva aparece sola.
 
 ### Frontend (Vue)
 

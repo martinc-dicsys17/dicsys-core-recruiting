@@ -13,6 +13,8 @@ export function armarAlta(f: FormularioBusqueda): BusquedaCreate {
     titulo: texto(f.titulo),
     cliente: texto(f.cliente),
     estado: 'Abierta',
+    // vacía no se manda: el backend guarda la de siempre (Operaciones / IT)
+    ...(texto(f.area) && { area: texto(f.area) }),
     ...(texto(f.puesto) && { puesto: texto(f.puesto) }),
     ...(texto(f.seniority) && { seniority: texto(f.seniority) }),
     ...(texto(f.modalidad) && { modalidad: texto(f.modalidad) }),

@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/vue-query'
 import type { Ref } from 'vue'
 
 import { busquedaRepository as repo } from '../api/busqueda.repository'
-import type { Oportunidad, TipoAviso } from '../types'
+import type { CambiosBusqueda, Oportunidad, TipoAviso } from '../types'
 import { claveBusqueda } from './useBusquedaDetalle'
 
 export type Avisar = (tipo: TipoAviso, mensaje: string) => void
@@ -23,7 +23,7 @@ export function useAccionesBusqueda(id: Ref<string>, avisar: Avisar) {
   const textoDe = (e: unknown, porDefecto: string) => (e instanceof Error && e.message ? e.message : porDefecto)
 
   const guardar = useMutation({
-    mutationFn: (cambios: { skills_deseadas: string[]; descripcion: string | null }) => repo.actualizar(id.value, cambios),
+    mutationFn: (cambios: CambiosBusqueda) => repo.actualizar(id.value, cambios),
     onSuccess: (op) => {
       reflejar(op)
       avisar('success', 'Búsqueda actualizada correctamente.')

@@ -24,7 +24,7 @@ defineProps<{
 </script>
 
 <template>
-  <article class="flex flex-col rounded-2xl border border-dark-200 bg-white p-5 shadow-xs" :data-testid="testId">
+  <article class="flex flex-col rounded-2xl border border-dark-100 bg-white p-5 shadow-soft" :data-testid="testId">
     <div class="mb-4 flex items-start justify-between gap-3">
       <div class="flex items-center gap-3">
         <span

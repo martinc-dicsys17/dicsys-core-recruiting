@@ -1,20 +1,22 @@
 /**
  * Respuesta de GET /api/v1/recruiting/dashboard/metricas (esquema RecruitingMetricas del backend).
  * Un valor null es «Sin datos» (no hay registros que medir); `disponible: false` es una métrica que el modelo de datos
- * actual no permite calcular. Las dos vistas (operativa y gerencial) usan esta misma respuesta.
+ * actual no permite calcular.
  */
 
 export type TipoPeriodo = 'mes' | 'trimestre' | 'anio'
-export type Vista = 'operativa' | 'gerencial'
 
 export interface PeriodoMetricas {
   clave: string
+  /** `anio`: todos los meses (del año elegido o de todos). */
   tipo: TipoPeriodo
-  anio: number
+  /** null: todos los años. */
+  anio: number | null
   numero: number | null
   etiqueta: string
-  desde: string
-  hasta: string
+  /** null con todos los años. */
+  desde: string | null
+  hasta: string | null
 }
 
 export interface CierreMes {
@@ -92,15 +94,64 @@ export interface MetricasDashboard {
   embudo: Embudo
   aceptacion_ofertas: AceptacionOfertas
   cancelacion: Cancelacion
+  /** Volumen de búsquedas e ingresos por mes: solo para el rol Administrador (null para el rol Usuario). */
+  gerencial: Gerencial | null
   notas: string[]
 }
 
-/** Filtros de la pantalla. '' en área o seniority = todos. */
+export interface VolumenMes {
+  mes: string
+  abiertas: number
+  cerradas: number
+  canceladas: number
+}
+
+export interface Gerencial {
+  volumen: VolumenMes[]
+  ingresos: { mes: string; ingresos: number }[]
+  criterio_volumen: string
+  criterio_ingresos: string
+}
+
+/** Lo que el dashboard usa de GET /recruiting/manager-dashboard (análisis de usuarios externos, solo administradores). */
+export interface ResumenExternos {
+  postulaciones: number
+  candidatos_unicos: number
+  avanzaron: number
+  tasa_avance: number | null
+  entrevista: number
+  contratados: number
+  descartados: number
+}
+
+export interface ExternoAnalisis extends ResumenExternos {
+  usuario_id: string
+  nombre: string
+  tipo: string
+  busquedas_asignadas: number
+}
+
+export interface AnalisisExternos {
+  resumen: ResumenExternos
+  externos: ExternoAnalisis[]
+  alertas: { tipo: string; severidad: 'alta' | 'media' | 'baja'; usuario_id: string; externo: string; mensaje: string }[]
+}
+
+/** Una línea de un gráfico de líneas: un valor por mes (null es «Sin datos» y corta la línea). */
+export interface SerieLinea {
+  nombre: string
+  color: string
+  valores: (number | null)[]
+}
+
+/** Filtros de la pantalla. null en mes y trimestre o en año = todos; '' en área o seniority = todos. */
 export interface FiltrosDashboard {
-  tipo: TipoPeriodo
-  anio: number
-  /** Mes (1 a 12) o trimestre (1 a 4); null para el año. */
-  numero: number | null
+  /** Mes (1 a 12); null: todos los meses (o el trimestre elegido). */
+  mes: number | null
+  /** Trimestre (1 a 4), excluyente con el mes; null: ninguno. */
+  trimestre: number | null
+  /** null: todos los años. */
+  anio: number | null
   area: string
   seniority: string
 }

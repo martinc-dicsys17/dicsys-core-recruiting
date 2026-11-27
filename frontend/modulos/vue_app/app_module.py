@@ -15,7 +15,6 @@ from jinja2.utils import htmlsafe_json_dumps
 from werkzeug.routing import BuildError
 
 from modulos.auth_helpers import get_api_request_func, login_required, require_permiso
-from modulos.recruiting.app_module import usa_manager_dashboard
 
 vue_app_bp = Blueprint('vue_app', __name__, url_prefix='/v2')
 
@@ -168,10 +167,8 @@ def spa(ruta):
 @vue_app_bp.route('/recruiting/dashboard')
 @require_permiso('recruiting.dashboard')
 def spa_dashboard():
-    """Dashboard de Recruiting (métricas): exige el mismo item de menu que /recruiting/dashboard. La cuenta
-    admin@admin.com no lo usa: va a su Manager Dashboard (la API de metricas tambien la rechaza)."""
-    if usa_manager_dashboard():
-        return redirect(url_for('recruiting.manager_dashboard'))
+    """Dashboard de Recruiting (métricas): exige el mismo item de menu que /recruiting/dashboard. El rol
+    Administrador ve el Manager Dashboard (secciones de mas, segun la API) y el rol Usuario, el Dashboard normal."""
     return _servir_spa()
 
 

@@ -27,20 +27,12 @@ from modulos.auth_helpers import _obtener_permisos_usuario, get_api_request_func
 recruiting_bp = Blueprint("recruiting", __name__, template_folder="templates", url_prefix="/recruiting")
 
 ERROR_DASHBOARD = "No se pudo cargar el Dashboard de Recruiting. Probá de nuevo en unos minutos."
-# La única cuenta que no usa el Dashboard de métricas: entra al Manager Dashboard (el backend también la excluye)
-EMAIL_MANAGER_DASHBOARD = "admin@admin.com"
 
 
 def _es_admin():
     """Solo orienta la interfaz: el acceso real lo valida el backend con require_admin en cada llamada (Manager
     Dashboard, historial de cargas de CV y lo que es de administradores)."""
     return (session.get("user") or {}).get("rol") == "admin"
-
-
-def usa_manager_dashboard():
-    """Qué dashboard abre el ítem «Dashboard Recruiting»: admin@admin.com va a su Manager Dashboard y el resto de los
-    perfiles, al Dashboard de métricas (Vue). Solo orienta: la API de métricas le responde 403 a esa cuenta."""
-    return ((session.get("user") or {}).get("email") or "").strip().lower() == EMAIL_MANAGER_DASHBOARD
 
 
 def _ve_candidatos():
@@ -61,15 +53,13 @@ def _ve_pipeline():
 
 # === DASHBOARD ===
 # /recruiting/dashboard va primero: es la URL que arma url_for('recruiting.dashboard') para el menú.
-# La cuenta admin@admin.com entra por el mismo ítem del menú y ve el Manager Dashboard, como en el módulo original.
+# Todos los perfiles con el ítem van a la pantalla Vue; ahí el rol (Administrador o Usuario) decide qué dashboard ven.
 @recruiting_bp.route("/")
 @recruiting_bp.route("/dashboard")
 @require_permiso("recruiting.dashboard")
 def dashboard():
     """El Dashboard de Recruiting es la pantalla Vue de métricas (/v2/recruiting/dashboard), con sus filtros en la URL
-    (periodo, area, seniority, vista), que se conservan. Los datos los pide la pantalla a la API."""
-    if usa_manager_dashboard():
-        return redirect(url_for("recruiting.manager_dashboard"))
+    (periodo, area, seniority), que se conservan. Los datos los pide la pantalla a la API."""
     # Las notificaciones de CV duplicado (campana) enlazan a /recruiting/dashboard?duplicado=<caso>: la revisión de
     # duplicados vive en Actividad y avisos, que abre ese caso.
     if request.args.get("duplicado"):
@@ -77,13 +67,11 @@ def dashboard():
     return redirect(url_for("vue_app.spa_dashboard", **_parametros_de_la_url()))
 
 
-# El Dashboard anterior (indicadores del día, avisos y revisión de CV duplicados), enlazado desde el de métricas.
+# El Dashboard anterior (indicadores del día, avisos y revisión de CV duplicados): ya no se enlaza desde el de
+# métricas, pero sigue siendo el destino de las notificaciones de CV duplicado (?duplicado=<caso>).
 @recruiting_bp.route("/dashboard/actividad")
 @require_permiso("recruiting.dashboard")
 def dashboard_actividad():
-    if usa_manager_dashboard():
-        return redirect(url_for("recruiting.manager_dashboard"))
-
     api_request = get_api_request_func()
     data, status = api_request("GET", "/recruiting/dashboard", token=session.get("token"))
 
@@ -103,33 +91,13 @@ def dashboard_actividad():
     )
 
 
-# === MANAGER DASHBOARD (solo administradores) ===
-# Cuelga de /recruiting/dashboard para que el ítem "Dashboard" del menú siga resaltado (el menú compara el prefijo).
+# === MANAGER DASHBOARD: reemplazado por el Dashboard de Recruiting ===
+# Su análisis de usuarios externos quedó como una sección del Dashboard (misma API). La URL redirige para no romper
+# enlaces guardados.
 @recruiting_bp.route("/dashboard/manager")
 @require_permiso("recruiting.dashboard")
 def manager_dashboard():
-    if not _es_admin():
-        return render_template("core/403.html", modulo="recruiting.manager_dashboard"), 403
-    return render_template("recruiting/manager_dashboard.html")
-
-
-@recruiting_bp.route("/dashboard/manager/datos")
-@require_permiso("recruiting.dashboard")
-def manager_dashboard_datos():
-    """Proxy de los indicadores: el backend valida el acceso (require_admin) y responde 403 si corresponde."""
-    api_request = get_api_request_func()
-    consulta = request.query_string.decode("utf-8")
-    endpoint = "/recruiting/manager-dashboard" + (f"?{consulta}" if consulta else "")
-    try:
-        data, status = api_request("GET", endpoint, token=session.get("token"))
-    except Exception:
-        return jsonify({"error": "Error de comunicación con el servidor"}), 500
-    if status == 200 and isinstance(data, dict):
-        return jsonify(data), 200
-    detalle = data.get("detail") if isinstance(data, dict) else None
-    if isinstance(detalle, list):
-        detalle = "Filtros inválidos"
-    return jsonify({"error": detalle or "Error al obtener el Manager Dashboard"}), status or 500
+    return redirect(url_for("recruiting.dashboard"))
 
 
 # === NAVEGACIÓN: el parámetro "volver" (solo rutas internas de Recruiting) ===

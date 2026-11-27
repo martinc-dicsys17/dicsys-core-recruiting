@@ -132,7 +132,7 @@ const DATO = 'text-xs font-semibold text-dark-400 mb-0.5'
       </div>
     </div>
 
-    <!-- Modo edición: los datos del pedido se muestran bloqueados; solo Descripción y Skills deseadas se editan -->
+    <!-- Modo edición: los datos del pedido se muestran bloqueados; solo Área, Descripción y Skills deseadas se editan -->
     <div v-else class="grid sm:grid-cols-2 gap-4 text-sm">
       <fieldset disabled class="contents">
         <div class="sm:col-span-2">
@@ -160,10 +160,21 @@ const DATO = 'text-xs font-semibold text-dark-400 mb-0.5'
           <label :class="ETIQUETA">Cliente *</label>
           <input v-model="form.cliente" type="text" required placeholder="Ej: Camuzzi, AGD, Telecom..." :class="ENTRADA" />
         </div>
-        <div>
-          <label :class="ETIQUETA">Área / Negocio</label>
-          <input v-model="form.area" type="text" placeholder="Ej: Datos & Analytics / IT" :class="ENTRADA" />
-        </div>
+      </fieldset>
+      <!-- Área / Negocio: editable (texto libre); vacía o sin cambios no modifica la guardada -->
+      <div>
+        <label for="area-editar" :class="ETIQUETA">Área / Negocio</label>
+        <input
+          id="area-editar"
+          v-model="form.area"
+          type="text"
+          maxlength="150"
+          placeholder="Ej: Datos & Analytics / IT"
+          data-testid="area-editar"
+          :class="ENTRADA"
+        />
+      </div>
+      <fieldset disabled class="contents">
         <div>
           <label :class="ETIQUETA">Seniority</label>
           <select :value="mostrado(form.seniority, SENIORITIES)" :class="SELECT">

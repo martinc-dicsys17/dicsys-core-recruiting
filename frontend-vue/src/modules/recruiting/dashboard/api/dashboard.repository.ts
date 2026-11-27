@@ -1,5 +1,5 @@
 import { ErrorApi, irAlLoginSiSesionVencida } from '../../candidato-nuevo/api/candidatos.repository'
-import type { MetricasDashboard } from '../types'
+import type { AnalisisExternos, MetricasDashboard } from '../types'
 
 /**
  * Acceso a datos del Dashboard de Recruiting: las métricas se calculan en el backend (consultas agregadas) y llegan
@@ -33,4 +33,23 @@ async function obtenerMetricas(parametros: string): Promise<MetricasDashboard> {
   return cuerpo as MetricasDashboard
 }
 
-export const dashboardRepository = { obtenerMetricas }
+/**
+ * Análisis de usuarios externos (lo que era el Manager Dashboard): la misma API, que exige administrador. Se le pasa el
+ * rango de fechas del período elegido (sin fechas, todo el historial).
+ */
+async function obtenerAnalisisExternos(desde: string | null, hasta: string | null): Promise<AnalisisExternos> {
+  const parametros = new URLSearchParams()
+  if (desde) parametros.set('fecha_desde', desde)
+  if (hasta) parametros.set('fecha_hasta', hasta)
+  let respuesta: Response
+  try {
+    respuesta = await fetch(`${API}/manager-dashboard?${parametros}`, { headers: { Accept: 'application/json' } })
+  } catch {
+    throw new ErrorApi('Error de conexión con el servidor. Reintentá en unos momentos.', 0)
+  }
+  irAlLoginSiSesionVencida(respuesta.status)
+  if (!respuesta.ok) throw new ErrorApi('No se pudo cargar el análisis de usuarios externos.', respuesta.status)
+  return (await respuesta.json()) as AnalisisExternos
+}
+
+export const dashboardRepository = { obtenerMetricas, obtenerAnalisisExternos }

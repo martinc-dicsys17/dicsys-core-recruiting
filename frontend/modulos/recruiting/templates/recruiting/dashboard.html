@@ -3,8 +3,9 @@
 {% block title %}Actividad - Recruiting | {{ config.APP_NAME }}{% endblock %}
 
 {#
-  Actividad de Recruiting (/recruiting/dashboard/actividad): el Dashboard migrado del módulo original, que quedó
-  enlazado desde el Dashboard de métricas (pantalla Vue). Los datos salen de GET /api/v1/recruiting/dashboard.
+  Actividad de Recruiting (/recruiting/dashboard/actividad): el Dashboard migrado del módulo original. Ya no se
+  enlaza desde el Dashboard de métricas (pantalla Vue): se llega por las notificaciones de CV duplicado. Los datos
+  salen de GET /api/v1/recruiting/dashboard.
   Las tarjetas, las acciones rápidas y los avisos remitían a Candidatos, Búsquedas, Pipeline y Parámetros. Candidatos
   y Pipeline ya están migrados y sus enlaces funcionan (si el usuario tiene el ítem); el resto no son enlaces hasta que
   se migren esas pantallas, y las acciones quedan como "Próx." (igual que el menú).

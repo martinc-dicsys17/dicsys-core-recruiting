@@ -98,9 +98,13 @@ async function guardarCambios(): Promise<void> {
   if (!form.value) return
   guardando.value = true
   try {
+    const estadoActual = datos.value?.estado || 'Abierta'
     await acciones.guardar.mutateAsync({
       skills_deseadas: form.value.skills_deseadas,
       descripcion: form.value.descripcion.trim() || null,
+      area: form.value.area.trim(),
+      // el estado viaja solo si cambió (Suspendida, Cancelada, reactivar...)
+      ...(form.value.estado !== estadoActual && { estado: form.value.estado }),
     })
     editando.value = false
   } catch {

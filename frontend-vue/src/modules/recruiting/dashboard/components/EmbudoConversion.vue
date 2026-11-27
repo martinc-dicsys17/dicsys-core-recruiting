@@ -46,7 +46,7 @@ const mayorCaida = computed(() => mensajeMayorCaida(props.embudo))
       <div class="mb-3 flex justify-end">
         <button
           type="button"
-          class="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-medium text-primary-700 hover:bg-primary-50"
+          class="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-medium text-primary-600 hover:bg-primary-50"
           :aria-pressed="comoTabla"
           @click="comoTabla = !comoTabla"
         >

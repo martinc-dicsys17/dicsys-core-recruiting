@@ -4,13 +4,15 @@ import type { Page } from '@playwright/test'
 
 import { ADMIN, ClienteApi } from '../api'
 import { SALIDA, estadoDe, expect, ingresar, semilla, test } from '../fixtures'
-import { elegir } from '../helpers'
+import { elegir, etiquetaCombo } from '../helpers'
 import { sql } from '../stack'
 
 /**
  * Dashboard de Recruiting (métricas): el ítem «Dashboard Recruiting» abre la pantalla Vue para todos los perfiles con
- * el ítem, salvo admin@admin.com, que sigue en su Manager Dashboard. Filtros de período, área y seniority en la URL,
- * vistas operativa y gerencial sobre la misma respuesta, y los números de la pantalla iguales a los de la API (los
+ * el ítem; el rol de Dicsys Core decide cuál ven (Administrador: Manager Dashboard; Usuario: Dashboard normal). Filtros
+ * de período (mes y año, cada uno con
+ * «Todos»), área y seniority (del catálogo de niveles) en la URL,
+ * sin selector de vistas, y los números de la pantalla iguales a los de la API (los
  * cálculos se prueban en backend/tests/integration/test_recruiting_dashboard_metricas.py).
  */
 
@@ -61,19 +63,26 @@ test.describe('perfil de Recruiting (reclutador)', () => {
   test('el ítem del menú abre las métricas del mes actual, con los números de la API', async ({ page }) => {
     await abrirDashboard(page)
     await expect(page.getByTestId('vista-operativa')).toBeVisible()
-    await expect(page.getByTestId('pestana-operativa')).toHaveAttribute('aria-selected', 'true')
+    // sin selector de vistas: el contenido abre directo
+    await expect(page.getByRole('tablist')).toHaveCount(0)
+    await expect(page.getByText('Vista gerencial')).toHaveCount(0)
     await coincideConLaApi(page, await metricasApi(page, { periodo: MES }))
-    // la aceptación de ofertas no se inventa: el sistema no registra ofertas
+    // la aceptación de ofertas no se inventa: el sistema todavía no registra su resultado
     await expect(page.getByTestId('kpi-ofertas-valor')).toHaveText(/No disponible/)
-    await expect(page.getByTestId('ofertas-motivo')).toContainText('no registra ofertas')
-    await expect(page.getByTestId('cancelacion-limitacion')).toContainText('no guarda cuándo')
+    await expect(page.getByTestId('ofertas-motivo')).toHaveText(
+      'Falta el registro de ofertas: todavía no se registra si fueron aceptadas o rechazadas.',
+    )
+    // las secciones del Manager Dashboard (rol Administrador) no se muestran al rol Usuario
+    await expect(page.getByTestId('panel-volumen')).toHaveCount(0)
+    await expect(page.getByTestId('panel-externos')).toHaveCount(0)
+    await expect(page.getByTestId('cancelacion-limitacion')).toContainText('Se considera el estado actual, no la fecha en que ocurrió el cambio.')
     await page.screenshot({ path: path.join(CAPTURAS, 'operativa.png'), fullPage: true })
   })
 
-  test('los filtros se combinan, quedan en la URL y se conservan al pasar a la vista gerencial', async ({ page }) => {
+  test('los filtros se combinan, quedan en la URL y se conservan al recargar', async ({ page }) => {
     await abrirDashboard(page)
 
-    await page.getByTestId('filtro-tipo-periodo').getByText('Año', { exact: true }).click()
+    await elegir(page, 'filtro-mes', 'Todos los meses')
     await expect(page).toHaveURL(new RegExp(`periodo=${ANIO}(&|$)`))
     await expect(page.getByTestId('resumen-filtros')).toContainText(`Año ${ANIO}`)
 
@@ -87,35 +96,130 @@ test.describe('perfil de Recruiting (reclutador)', () => {
     await expect(page).toHaveURL(/area=/)
     await coincideConLaApi(page, await metricasApi(page, { periodo: ANIO, area: area!, seniority: seniority! }))
 
-    await page.getByTestId('pestana-gerencial').click()
-    await expect(page.getByTestId('vista-gerencial')).toBeVisible()
     const url = new URL(page.url())
-    expect(Object.fromEntries(url.searchParams)).toEqual({ periodo: ANIO, area: area!, seniority: seniority!, vista: 'gerencial' })
-    await expect(page.getByTestId('gerencial-ofertas-valor')).toHaveText(/No disponible/)
-    await expect(page.getByTestId('gerencial-embudo')).toBeVisible()
-    await page.screenshot({ path: path.join(CAPTURAS, 'gerencial-filtrado.png'), fullPage: true })
+    expect(Object.fromEntries(url.searchParams)).toEqual({ periodo: ANIO, area: area!, seniority: seniority! })
+    await page.reload()
+    await coincideConLaApi(page, await metricasApi(page, { periodo: ANIO, area: area!, seniority: seniority! }))
+    await page.screenshot({ path: path.join(CAPTURAS, 'filtrado.png'), fullPage: true })
 
     await page.getByTestId('filtros-restablecer').click()
-    await expect(page).toHaveURL(new RegExp(`periodo=${MES}&vista=gerencial$`))
-    await expect(page.getByTestId('vista-gerencial')).toBeVisible()
+    await expect(page).toHaveURL(new RegExp(`periodo=${MES}$`))
   })
 
-  test('una consulta compartida abre el mismo período y la misma vista', async ({ page }) => {
-    await abrirDashboard(page, `?periodo=${ANIO}-T4&vista=gerencial`)
-    await expect(page).toHaveURL(new RegExp(`periodo=${ANIO}-T4`))
-    await expect(page.getByTestId('pestana-gerencial')).toHaveAttribute('aria-selected', 'true')
-    await expect(page.getByTestId('resumen-filtros')).toContainText(`4.º trimestre de ${ANIO}`)
-    await expect(page.getByTestId('vista-gerencial')).toBeVisible()
-    // con cierres en el período, el gráfico mensual muestra datos (un promedio de 0 días es un dato, no «Sin datos»)
-    const api = await metricasApi(page, { periodo: `${ANIO}-T4` })
-    await expect(page.getByTestId('gerencial-grafico-cierre-vacio')).toHaveCount(api.tiempo_cierre.busquedas_cerradas ? 0 : 1)
-    await expect(page.getByTestId('gerencial-grafico-postulaciones-vacio')).toHaveCount(api.embudo.postulaciones ? 0 : 1)
-    await page.screenshot({ path: path.join(CAPTURAS, 'gerencial.png'), fullPage: true })
+  test('una consulta compartida abre el mismo período (un `vista` de un enlace anterior se ignora)', async ({ page }) => {
+    await abrirDashboard(page, `?periodo=${ANIO}&vista=gerencial`)
+    await expect(page).toHaveURL(new RegExp(`periodo=${ANIO}`))
+    await expect(page.getByTestId('resumen-filtros')).toContainText(`Año ${ANIO}`)
+    await expect(page.getByTestId('vista-operativa')).toBeVisible()
+    // con cierres o postulaciones en el período, los gráficos mensuales muestran datos (0 días es un dato)
+    const api = await metricasApi(page, { periodo: ANIO })
+    await expect(page.getByTestId('grafico-cierre-vacio')).toHaveCount(api.tiempo_cierre.busquedas_cerradas ? 0 : 1)
+    await expect(page.getByTestId('grafico-postulaciones-vacio')).toHaveCount(api.embudo.postulaciones ? 0 : 1)
+    await page.screenshot({ path: path.join(CAPTURAS, 'anio.png'), fullPage: true })
   })
 
-  test('«Actividad y avisos» conserva el dashboard anterior', async ({ page }) => {
+  test('mes y año con «Todos»: los 12 meses siempre, todo el historial y un mes de todos los años', async ({ page }) => {
     await abrirDashboard(page)
-    await page.getByTestId('enlace-actividad').click()
+    await page.getByTestId('filtro-mes').click()
+    // opciones elegibles (sin los títulos de grupo): Todos los meses, los 12 meses y los 4 trimestres
+    const opciones = page.locator('.p-select-option')
+    await expect(opciones).toHaveCount(17)
+    await expect(opciones.first()).toHaveText('Todos los meses')
+    await expect(opciones.nth(12)).toHaveText('Diciembre')
+    await expect(page.locator('.p-select-option-group')).toHaveText(['Período completo', 'Meses', 'Trimestres'])
+    await page.keyboard.press('Escape')
+
+    await elegir(page, 'filtro-anio', 'Todos los años')
+    await expect(page).toHaveURL(new RegExp(`periodo=todos-${MES.slice(5)}(&|$)`))
+    await coincideConLaApi(page, await metricasApi(page, { periodo: `todos-${MES.slice(5)}` }))
+
+    await elegir(page, 'filtro-mes', 'Todos los meses')
+    await expect(page).toHaveURL(/periodo=todos(&|$)/)
+    await expect(page.getByTestId('resumen-filtros')).toContainText('Todo el historial')
+    await coincideConLaApi(page, await metricasApi(page, { periodo: 'todos' }))
+    await page.screenshot({ path: path.join(CAPTURAS, 'todo-el-historial.png'), fullPage: true })
+
+    // se puede elegir un mes sin datos, y se conserva al recargar
+    await elegir(page, 'filtro-mes', 'Diciembre')
+    await expect(page).toHaveURL(/periodo=todos-12$/)
+    await page.reload()
+    await expect(etiquetaCombo(page, 'filtro-mes')).toHaveText('Diciembre')
+    await expect(etiquetaCombo(page, 'filtro-anio')).toHaveText('Todos los años')
+    await expect(page.getByTestId('resumen-filtros')).toContainText('Diciembre de todos los años')
+    await page.screenshot({ path: path.join(CAPTURAS, 'todos-los-anios.png'), fullPage: true })
+  })
+
+  test('trimestre: los cuatro se eligen, se combinan con el año y viajan en la URL', async ({ page }) => {
+    // una consulta trimestral compartida abre igual
+    await abrirDashboard(page, `?periodo=${ANIO}-T4`)
+    await expect(etiquetaCombo(page, 'filtro-mes')).toHaveText('T4 (Oct a Dic)')
+    await expect(page.getByTestId('resumen-filtros')).toContainText(`4.º trimestre de ${ANIO}`)
+
+    for (const n of [1, 2, 3, 4]) {
+      await page.getByTestId('filtro-mes').click()
+      await page.locator('.p-select-option', { hasText: `T${n} (` }).click()
+      await expect(page).toHaveURL(new RegExp(`periodo=${ANIO}-T${n}$`))
+      await expect(page.getByTestId('resumen-filtros')).toContainText(`${n}.º trimestre de ${ANIO}`)
+    }
+
+    await coincideConLaApi(page, await metricasApi(page, { periodo: `${ANIO}-T4` }))
+
+    await elegir(page, 'filtro-anio', 'Todos los años')
+    await expect(page).toHaveURL(/periodo=todos-T4$/)
+    await expect(page.getByTestId('resumen-filtros')).toContainText('4.º trimestre de todos los años')
+    await coincideConLaApi(page, await metricasApi(page, { periodo: 'todos-T4' }))
+    await page.screenshot({ path: path.join(CAPTURAS, 'trimestre.png'), fullPage: true })
+  })
+
+  test('el combo de área lista los departamentos de la empresa y no depende del período', async ({ page }) => {
+    const empresa = sql("select empresa_id from recruiting_oportunidades limit 1")[0]![0]!
+    // En la base AISLADA: dos departamentos de la corrida (se borran al final)
+    const nombres = ['Calidad E2E', 'Marketing E2E']
+    try {
+      for (const nombre of nombres) {
+        sql(`insert into nomina_departamentos (id, empresa_id, nombre, created_at, updated_at) values (gen_random_uuid(), '${empresa}', '${nombre}', now(), now())`)
+      }
+      const departamentos = sql(
+        `select distinct trim(nombre) n from nomina_departamentos where empresa_id='${empresa}' and deleted_at is null order by n`,
+      ).map((f) => f[0]!)
+      await abrirDashboard(page)
+      const api = await metricasApi(page, { periodo: MES })
+      expect(api.opciones.areas).toEqual(departamentos)
+
+      await page.getByTestId('filtro-area').click()
+      await expect(page.getByRole('option')).toHaveText(['Todas las áreas', ...departamentos])
+      await page.screenshot({ path: path.join(CAPTURAS, 'combo-areas.png') })
+      await page.getByRole('option', { name: 'Calidad E2E', exact: true }).click()
+      await expect(page).toHaveURL(/area=Calidad/)
+      await coincideConLaApi(page, await metricasApi(page, { periodo: MES, area: 'Calidad E2E' }))
+
+      // cambiar el período no cambia las opciones
+      await elegir(page, 'filtro-anio', 'Todos los años')
+      await expect(page).toHaveURL(/periodo=todos-/)
+      await page.getByTestId('filtro-area').click()
+      await expect(page.getByRole('option')).toHaveText(['Todas las áreas', ...departamentos])
+      await page.keyboard.press('Escape')
+      await expect(etiquetaCombo(page, 'filtro-area')).toHaveText('Calidad E2E')
+    } finally {
+      sql(`delete from nomina_departamentos where empresa_id='${empresa}' and nombre in ('Calidad E2E', 'Marketing E2E')`)
+    }
+  })
+
+  test('el combo de seniority lista el catálogo de niveles', async ({ page }) => {
+    await abrirDashboard(page)
+    const catalogo = sql('select nombre from recruiting_niveles_seniority order by id').map((f) => f[0]!)
+    expect(catalogo.length).toBeGreaterThan(0)
+    await page.getByTestId('filtro-seniority').click()
+    await expect(page.getByRole('option')).toHaveText(['Todos los seniorities', ...catalogo])
+  })
+
+  test('el dashboard de métricas no enlaza a «Actividad y avisos», que sigue para la revisión de duplicados', async ({
+    page,
+  }) => {
+    await abrirDashboard(page)
+    await expect(page.getByText('Actividad y avisos')).toHaveCount(0)
+    await expect(page.getByTestId('enlace-actividad')).toHaveCount(0)
+    await page.goto('/recruiting/dashboard/actividad')
     await expect(page).toHaveURL(/\/recruiting\/dashboard\/actividad$/)
     await expect(page.getByTestId('kpi-busquedas_activas-valor')).toBeVisible()
     await page.getByTestId('volver-metricas').click()
@@ -179,17 +283,26 @@ test.describe('EXTERNOS con el ítem Dashboard', () => {
   })
 })
 
-test.describe('admin@admin.com', () => {
+test.describe('rol Administrador: Manager Dashboard', () => {
   test.use({ storageState: estadoDe('admin') })
 
-  test('sigue usando solo su Manager Dashboard', async ({ page }) => {
-    for (const ruta of ['/recruiting/dashboard', '/v2/recruiting/dashboard', '/recruiting/dashboard/actividad']) {
+  test('ve el dashboard completo en una pantalla: métricas, volumen, ingresos, evolución y usuarios externos', async ({ page }) => {
+    // su Manager Dashboard fue reemplazado: el ítem y la URL vieja abren este dashboard
+    for (const ruta of ['/recruiting/dashboard/manager', '/recruiting/dashboard']) {
       await page.goto(ruta)
-      await expect(page).toHaveURL(/\/recruiting\/dashboard\/manager$/)
+      await expect(page).toHaveURL(/\/v2\/recruiting\/dashboard/)
     }
-    await expect(page.getByTestId('recruiting-manager-dashboard')).toBeVisible()
-    const api = await page.request.get(`/api/v1/recruiting/dashboard/metricas?periodo=${MES}`)
-    expect(api.status()).toBe(403)
-    expect(await api.json()).toEqual({ detail: 'Esta cuenta usa el Manager Dashboard de Recruiting.' })
+    await page.goto('/recruiting/dashboard?periodo=' + ANIO)
+    await expect(page.getByTestId('vista-operativa')).toBeVisible()
+    for (const panel of ['panel-volumen', 'panel-ingresos', 'panel-evolucion-cierre', 'panel-evolucion-embudo', 'panel-externos']) {
+      await expect(page.getByTestId(panel)).toBeVisible()
+    }
+    await expect(page.getByRole('tablist')).toHaveCount(0)
+    const api = await page.request.get(`/api/v1/recruiting/dashboard/metricas?periodo=${ANIO}`)
+    expect(api.status()).toBe(200)
+    const cuerpo = (await api.json()) as { gerencial: { volumen: { mes: string }[] } | null }
+    expect(cuerpo.gerencial?.volumen.length).toBe(HOY.getMonth() + 1)
+    await expect(page.getByTestId('cancelacion-nota-externos')).toContainText('no necesariamente representa un fallo')
+    await page.screenshot({ path: path.join(CAPTURAS, 'admin-completo.png'), fullPage: true })
   })
 })

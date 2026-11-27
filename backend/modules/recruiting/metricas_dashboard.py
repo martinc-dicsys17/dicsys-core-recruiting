@@ -1,6 +1,6 @@
 """Métricas del Dashboard de Recruiting: tiempo de cierre, embudo de conversión, aceptación de ofertas y cancelación de
-búsquedas, por período (mes, trimestre o año), área y seniority. Las vistas operativa y gerencial usan esta misma
-respuesta: la gerencial resume, no recalcula.
+búsquedas, por período (mes, trimestre o todos los meses, de un año o de todos), área (departamentos de Nómina) y
+seniority (catálogo de niveles). Una sola respuesta alimenta toda la pantalla.
 
 Fuentes (sin cambios de esquema):
 - Búsquedas: recruiting_oportunidades (fecha_creacion = apertura, estado, area, seniority).
@@ -13,17 +13,20 @@ Todo se agrega en la base con un número fijo de consultas (sin N+1). Las fechas
 filtros de fecha del Manager Dashboard.
 
 Acceso: el ítem recruiting.dashboard (lo exige el router) y el alcance de siempre (AlcanceRecruiting: EXTERNOS solo
-ve sus búsquedas asignadas). La cuenta admin@admin.com usa el Manager Dashboard y no este (403).
+ve sus búsquedas asignadas). Qué dashboard ve cada uno lo decide solo el rol de Dicsys Core (Usuario.rol, el campo
+«Rol» de la edición de usuarios, el mismo que exige require_admin): rol Administrador → Manager Dashboard (recibe además
+la sección `gerencial`: volumen de búsquedas e ingresos por mes); rol Usuario → Dashboard normal (`gerencial` en None).
+Los grupos de permisos siguen controlando el acceso funcional (el ítem).
 """
 
 import uuid
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 
-from fastapi import HTTPException
 from sqlalchemy import Date, and_, case, cast, exists, func, literal, or_, select, union
 from sqlalchemy.orm import Session
 
+from backend.modules.nomina.models import Departamento
 from backend.modules.recruiting.manager_dashboard import ETAPA_DESCARTE, ETAPAS_PIPELINE, normalizar_etapa
 from backend.modules.recruiting.models import (
     Candidato,
@@ -46,17 +49,16 @@ from backend.modules.recruiting.schemas import (
     RMEmbudoMes,
     RMEtapaEmbudo,
     RMFiltrosAplicados,
+    RMGerencial,
+    RMIngresosMes,
     RMMayorCaida,
     RMOpciones,
     RMPeriodo,
     RMTiempoCierre,
+    RMVolumenMes,
 )
 from backend.modules.recruiting.services import AlcanceRecruiting
 from backend.modules.usuarios.models import Usuario
-
-# La única cuenta que no usa este dashboard: entra al Manager Dashboard (decisión del 2026-11-26)
-EMAIL_MANAGER_DASHBOARD = "admin@admin.com"
-MENSAJE_CUENTA_MANAGER = "Esta cuenta usa el Manager Dashboard de Recruiting."
 
 MESES = (
     "Enero",
@@ -106,11 +108,7 @@ CRITERIO_EMBUDO = (
     "postulaciones recientes pueden seguir avanzando, así que la conversión de un período en curso puede subir."
 )
 CRITERIO_ACEPTACION = "Ofertas aceptadas / ofertas realizadas en el período × 100 (las pendientes de respuesta cuentan en el denominador)."
-MOTIVO_SIN_OFERTAS = (
-    "El sistema no registra ofertas: no guarda cuándo se realizó una oferta ni su resultado (aceptada, rechazada o "
-    "pendiente). La etapa «Oferta» del Pipeline no equivale a una oferta formal: no es obligatoria (se puede pasar de "
-    "Entrevista Cliente a Examen Médico Preocupacional) y no registra la respuesta del candidato."
-)
+MOTIVO_SIN_OFERTAS = "Falta el registro de ofertas: todavía no se registra si fueron aceptadas o rechazadas."
 DATO_NECESARIO_OFERTAS = (
     "Un registro por oferta realizada, vinculado a la postulación (candidato + búsqueda), con la fecha de la oferta, "
     "su resultado (pendiente, aceptada o rechazada) y la fecha de respuesta."
@@ -120,10 +118,15 @@ CRITERIO_CANCELACION = (
     "búsquedas abiertas en el período × 100. «Suspendida» es el estado del sistema que corresponde a una búsqueda "
     "congelada; cada búsqueda cuenta una sola vez."
 )
-LIMITACION_CANCELACION = (
-    "El sistema no guarda cuándo una búsqueda pasó a Cancelada o Suspendida (no hay historial de estados de "
-    "búsqueda), así que no se puede medir cuántas se cancelaron o suspendieron dentro del período ni su evolución. "
-    "El valor refleja el estado actual: una búsqueda suspendida que se reactiva deja de contar."
+LIMITACION_CANCELACION = "Se considera el estado actual, no la fecha en que ocurrió el cambio."
+CRITERIO_VOLUMEN = (
+    "Abiertas: búsquedas por mes de apertura. Cerradas: búsquedas Ganadas por mes del primer pase a Ingreso. "
+    "Canceladas: búsquedas que hoy están Canceladas, ubicadas en el mes de apertura (el sistema no guarda la fecha "
+    "de la cancelación)."
+)
+CRITERIO_INGRESOS = (
+    "Personas que pasaron a Ingreso, por mes del primer pase registrado en el historial del Pipeline; cada "
+    "postulación (candidato + búsqueda) cuenta una vez."
 )
 MOTIVO_EMBUDO_SIN_HISTORIAL = (
     "Las postulaciones del período cambiaron de etapa sin dejar historial de movimientos, así que no se puede saber "
@@ -133,68 +136,93 @@ MOTIVO_EMBUDO_SIN_HISTORIAL = (
 
 
 def usa_manager_dashboard(usuario: Usuario) -> bool:
-    """La cuenta admin@admin.com sigue en el Manager Dashboard: no ve este dashboard (el resto de los perfiles sí)."""
-    return (getattr(usuario, "email", None) or "").strip().lower() == EMAIL_MANAGER_DASHBOARD
+    """Rol Administrador de Dicsys Core: ve el Manager Dashboard (el mismo criterio que require_admin). El rol se lee de
+    la base en cada pedido, así que cambiarlo cambia el dashboard sin más."""
+    return usuario.rol == "admin"
 
 
 @dataclass(frozen=True)
 class Periodo:
+    """Mes, trimestre o año (todos los meses) de un año concreto o de todos los años (anio None): «Noviembre + Todos
+    los años» son todos los noviembres y «Todos los meses + Todos los años», todo el historial."""
+
     tipo: str  # mes, trimestre o anio
-    anio: int
+    anio: int | None
     numero: int | None
-    desde: date
-    hasta: date  # inclusive
 
     @classmethod
     def desde_clave(cls, clave: str | None, hoy: date) -> "Periodo":
-        """2026-11 (mes), 2026-T4 (trimestre) o 2026 (año); sin clave, el mes de hoy. El esquema ya validó el formato."""
-        coincidencia = PATRON_PERIODO.match(clave) if clave else None
+        """2026-11 (mes), 2026-T4 (trimestre), 2026 (año), con TODOS en lugar del año para todos los años; sin clave,
+        el mes de hoy. El esquema ya validó el formato."""
+        coincidencia = PATRON_PERIODO.match(clave.upper()) if clave else None
         if not coincidencia:
-            return cls._mes(hoy.year, hoy.month)
-        anio = int(coincidencia["anio"])
+            return cls("mes", hoy.year, hoy.month)
+        anio = None if coincidencia["anio"] == "TODOS" else int(coincidencia["anio"])
         if coincidencia["mes"]:
-            return cls._mes(anio, int(coincidencia["mes"]))
+            return cls("mes", anio, int(coincidencia["mes"]))
         if coincidencia["trimestre"]:
-            trimestre = int(coincidencia["trimestre"])
-            primer_mes = (trimestre - 1) * 3 + 1
-            return cls("trimestre", anio, trimestre, date(anio, primer_mes, 1), _ultimo_dia(anio, primer_mes + 2))
-        return cls("anio", anio, None, date(anio, 1, 1), date(anio, 12, 31))
+            return cls("trimestre", anio, int(coincidencia["trimestre"]))
+        return cls("anio", anio, None)
 
-    @classmethod
-    def _mes(cls, anio: int, mes: int) -> "Periodo":
-        return cls("mes", anio, mes, date(anio, mes, 1), _ultimo_dia(anio, mes))
+    @property
+    def meses_del_anio(self) -> tuple[int, ...]:
+        if self.tipo == "mes":
+            return (self.numero,)
+        if self.tipo == "trimestre":
+            primer_mes = (self.numero - 1) * 3 + 1
+            return tuple(range(primer_mes, primer_mes + 3))
+        return tuple(range(1, 13))
+
+    @property
+    def desde(self) -> date | None:
+        return date(self.anio, self.meses_del_anio[0], 1) if self.anio is not None else None
+
+    @property
+    def hasta(self) -> date | None:
+        """Último día del período, inclusive."""
+        return _ultimo_dia(self.anio, self.meses_del_anio[-1]) if self.anio is not None else None
 
     @property
     def clave(self) -> str:
+        anio = f"{self.anio:04d}" if self.anio is not None else "todos"
         if self.tipo == "mes":
-            return f"{self.anio:04d}-{self.numero:02d}"
+            return f"{anio}-{self.numero:02d}"
         if self.tipo == "trimestre":
-            return f"{self.anio:04d}-T{self.numero}"
-        return f"{self.anio:04d}"
+            return f"{anio}-T{self.numero}"
+        return anio
 
     @property
     def etiqueta(self) -> str:
+        de = f"de {self.anio}" if self.anio is not None else "de todos los años"
         if self.tipo == "mes":
-            return f"{MESES[self.numero - 1]} de {self.anio}"
+            return f"{MESES[self.numero - 1]} {de}"
         if self.tipo == "trimestre":
-            return f"{self.numero}.º trimestre de {self.anio}"
-        return f"Año {self.anio}"
+            return f"{self.numero}.º trimestre {de}"
+        return f"Año {self.anio}" if self.anio is not None else "Todo el historial"
 
-    @property
-    def inicio(self) -> datetime:
-        return datetime.combine(self.desde, time.min)
+    def condicion(self, columna) -> list:
+        """Filtro del período sobre una fecha: el rango del año elegido o, con todos los años, el mes del año (sin
+        filtro para todo el historial). Sirve para columnas Date y DateTime."""
+        if self.anio is not None:
+            return [
+                columna >= datetime.combine(self.desde, time.min),
+                columna < datetime.combine(self.hasta + timedelta(days=1), time.min),
+            ]
+        if self.tipo == "anio":
+            return []
+        return [func.extract("month", columna).in_(self.meses_del_anio)]
 
-    @property
-    def fin(self) -> datetime:
-        """Límite exclusivo: el primer instante después del período."""
-        return datetime.combine(self.hasta + timedelta(days=1), time.min)
-
-    def meses(self, hoy: date) -> list[str]:
-        """Meses del período (AAAA-MM) hasta el de hoy: los futuros no tienen datos que mostrar."""
+    def meses(self, hoy: date, primer_dato: date | None) -> list[str]:
+        """Meses del período (AAAA-MM) hasta el de hoy: los futuros no tienen datos que mostrar. Con todos los años,
+        desde el mes del primer dato (sin datos, desde el de hoy)."""
+        if self.anio is not None:
+            actual, hasta = self.desde, self.hasta
+        else:
+            actual, hasta = (primer_dato or hoy).replace(day=1), hoy
         meses = []
-        actual = self.desde
-        while actual <= self.hasta and (actual.year, actual.month) <= (hoy.year, hoy.month):
-            meses.append(f"{actual.year:04d}-{actual.month:02d}")
+        while actual <= hasta and (actual.year, actual.month) <= (hoy.year, hoy.month):
+            if actual.month in self.meses_del_anio:
+                meses.append(f"{actual.year:04d}-{actual.month:02d}")
             actual = date(actual.year + actual.month // 12, actual.month % 12 + 1, 1)
         return meses
 
@@ -222,6 +250,18 @@ def _pct(parte: int, total: int) -> float | None:
     return round(parte * 100.0 / total, 1) if total else None
 
 
+def _texto_area(columna):
+    """El área sin espacios de más (al principio, al final ni repetidos en el medio)."""
+    return func.regexp_replace(func.trim(columna), r"\s+", " ", "g")
+
+
+def _clave_area(columna):
+    """Clave para comparar áreas: la búsqueda guarda el área como texto libre (sin clave foránea a los departamentos),
+    así que «Administración», « administracion » y «ADMINISTRACION» son la misma. Ignora espacios, mayúsculas y
+    tildes."""
+    return func.translate(func.lower(_texto_area(columna)), "áéíóúü", "aeiouu")
+
+
 def _orden(columna, mapa: dict[str, int]):
     """Posición de la etapa en el flujo (0 = Candidato ... 8 = Ingreso); -1 para Descartados o un nombre desconocido.
     Los nombres de la base se normalizan en Python (acepta los legados: Postulado, Entrevista Técnica...) y la consulta
@@ -240,8 +280,6 @@ class MetricasDashboardService:
         filtros: RecruitingMetricasFiltros,
         hoy: date | None = None,
     ) -> RecruitingMetricas:
-        if usa_manager_dashboard(usuario):
-            raise HTTPException(status_code=403, detail=MENSAJE_CUENTA_MANAGER)
         hoy = hoy or fecha_hoy()
         periodo = Periodo.desde_clave(filtros.periodo, hoy)
         alcance = AlcanceRecruiting.de(db, usuario, empresa_id)
@@ -254,24 +292,27 @@ class MetricasDashboardService:
         ]
         filtradas = list(visibles)
         if filtros.area:
-            filtradas.append(func.trim(Solicitud.area) == filtros.area)
+            filtradas.append(_clave_area(Solicitud.area) == _clave_area(literal(filtros.area)))
         if filtros.seniority:
-            filtradas.append(func.trim(Solicitud.seniority) == filtros.seniority)
+            # La búsqueda guarda el nombre del nivel del catálogo (recruiting_niveles_seniority), sin clave foránea
+            filtradas.append(func.lower(func.trim(Solicitud.seniority)) == filtros.seniority.lower())
 
         mapa = MetricasDashboardService._mapa_etapas(db, empresa_id)
         S = MetricasDashboardService
+        primer_dato = S._primer_dato(db, empresa_id, visibles)
+        tiempo_cierre = S._tiempo_cierre(db, empresa_id, filtradas, periodo, hoy, primer_dato, mapa)
         notas = [
-            "Fechas en UTC, como el resto de Recruiting: un movimiento de las últimas horas del último día del mes "
-            "(hora argentina) cae en el mes siguiente.",
-            "Los candidatos que hoy están en Blacklist se cuentan: las métricas son historial.",
+            "Las fechas se guardan en UTC; algunos movimientos cerca de la medianoche pueden aparecer en el mes "
+            "siguiente.",
+            "Los candidatos en Blacklist siguen contando según su historial.",
         ]
         if alcance.es_externo:
             notas.insert(0, "Las métricas cubren solo las búsquedas que tenés asignadas.")
         return RecruitingMetricas(
             filtros=RMFiltrosAplicados(periodo=periodo.esquema(), area=filtros.area, seniority=filtros.seniority),
-            opciones=S._opciones(db, empresa_id, visibles, periodo, hoy),
-            tiempo_cierre=S._tiempo_cierre(db, empresa_id, filtradas, periodo, hoy, mapa),
-            embudo=S._embudo(db, empresa_id, filtradas, periodo, hoy, mapa),
+            opciones=S._opciones(db, empresa_id, primer_dato, hoy),
+            tiempo_cierre=tiempo_cierre,
+            embudo=S._embudo(db, empresa_id, filtradas, periodo, hoy, primer_dato, mapa),
             aceptacion_ofertas=RMAceptacionOfertas(
                 disponible=False,
                 motivo_no_disponible=MOTIVO_SIN_OFERTAS,
@@ -279,6 +320,11 @@ class MetricasDashboardService:
                 criterio=CRITERIO_ACEPTACION,
             ),
             cancelacion=S._cancelacion(db, filtradas, periodo),
+            gerencial=(
+                S._gerencial(db, empresa_id, filtradas, periodo, hoy, primer_dato, mapa, tiempo_cierre)
+                if usa_manager_dashboard(usuario)
+                else None
+            ),
             notas=notas,
         )
 
@@ -309,7 +355,13 @@ class MetricasDashboardService:
 
     @staticmethod
     def _tiempo_cierre(
-        db: Session, empresa_id: uuid.UUID, filtradas: list, periodo: Periodo, hoy: date, mapa: dict[str, int]
+        db: Session,
+        empresa_id: uuid.UUID,
+        filtradas: list,
+        periodo: Periodo,
+        hoy: date,
+        primer_dato: date | None,
+        mapa: dict[str, int],
     ) -> RMTiempoCierre:
         nombres_ingreso = [nombre for nombre, orden in mapa.items() if orden == ORDEN_INGRESO]
         ganada = func.lower(func.trim(Solicitud.estado)) == "ganada"
@@ -351,7 +403,7 @@ class MetricasDashboardService:
                 )
                 .select_from(Solicitud)
                 .join(cierres, cierres.c.oportunidad_id == Solicitud.id)
-                .where(*filtradas, ganada, cierres.c.cierre >= periodo.inicio, cierres.c.cierre < periodo.fin)
+                .where(*filtradas, ganada, *periodo.condicion(cierres.c.cierre))
                 .group_by(mes)
             ).all()
             for fila in filas:
@@ -369,7 +421,7 @@ class MetricasDashboardService:
             cierres_inconsistentes=inconsistentes,
             evolucion=[
                 RMCierreMes(mes=clave, busquedas_cerradas=c, promedio_dias=promedio(c, d))
-                for clave in periodo.meses(hoy)
+                for clave in periodo.meses(hoy, primer_dato)
                 for c, d in [por_mes.get(clave, (0, 0))]
             ],
             criterio=CRITERIO_CIERRE,
@@ -379,7 +431,13 @@ class MetricasDashboardService:
 
     @staticmethod
     def _embudo(
-        db: Session, empresa_id: uuid.UUID, filtradas: list, periodo: Periodo, hoy: date, mapa: dict[str, int]
+        db: Session,
+        empresa_id: uuid.UUID,
+        filtradas: list,
+        periodo: Periodo,
+        hoy: date,
+        primer_dato: date | None,
+        mapa: dict[str, int],
     ) -> RMEmbudo:
         # Etapa más avanzada que registra el historial para cada postulación (agrupado: una fila por candidato y
         # búsqueda, así el join no duplica). Se mira también la etapa anterior de cada movimiento: la de un descarte
@@ -410,8 +468,7 @@ class MetricasDashboardService:
             GestionBusqueda.activo.is_(True),
             GestionBusqueda.deleted_at.is_(None),
             Candidato.deleted_at.is_(None),
-            GestionBusqueda.created_at >= periodo.inicio,
-            GestionBusqueda.created_at < periodo.fin,
+            *periodo.condicion(GestionBusqueda.created_at),
         ]
 
         def alcanzaron(orden: int):
@@ -496,7 +553,7 @@ class MetricasDashboardService:
                     mes=clave,
                     **{c: (getattr(por_mes[clave], c) if clave in por_mes else 0) for c, *_ in ETAPAS_EMBUDO},
                 )
-                for clave in periodo.meses(hoy)
+                for clave in periodo.meses(hoy, primer_dato)
             ]
             if disponible
             else [],
@@ -524,7 +581,7 @@ class MetricasDashboardService:
                 func.count(),
                 func.count().filter(estado == "cancelada"),
                 func.count().filter(estado == "suspendida"),
-            ).where(*filtradas, Solicitud.fecha_creacion >= periodo.desde, Solicitud.fecha_creacion <= periodo.hasta)
+            ).where(*filtradas, *periodo.condicion(Solicitud.fecha_creacion))
         ).one()
         return RMCancelacion(
             busquedas_abiertas=abiertas,
@@ -536,31 +593,84 @@ class MetricasDashboardService:
             criterio=CRITERIO_CANCELACION,
         )
 
+    # ---- sección gerencial ---------------------------------------------------------------------------------------
+
+    @staticmethod
+    def _gerencial(
+        db: Session,
+        empresa_id: uuid.UUID,
+        filtradas: list,
+        periodo: Periodo,
+        hoy: date,
+        primer_dato: date | None,
+        mapa: dict[str, int],
+        tiempo_cierre: RMTiempoCierre,
+    ) -> RMGerencial:
+        """Volumen de búsquedas e ingresos por mes. Las cerradas salen de la evolución del tiempo de cierre (mismo
+        criterio); abiertas, canceladas e ingresos, de una consulta agregada cada uno."""
+        mes_apertura = func.date_trunc("month", Solicitud.fecha_creacion)
+        estado = func.lower(func.trim(Solicitud.estado))
+        aperturas = {
+            _clave_mes(f.mes): f
+            for f in db.execute(
+                select(
+                    mes_apertura.label("mes"),
+                    func.count().label("abiertas"),
+                    func.count().filter(estado == "cancelada").label("canceladas"),
+                )
+                .where(*filtradas, *periodo.condicion(Solicitud.fecha_creacion))
+                .group_by(mes_apertura)
+            ).all()
+        }
+
+        ingresos: dict[str, int] = {}
+        nombres_ingreso = [nombre for nombre, orden in mapa.items() if orden == ORDEN_INGRESO]
+        if nombres_ingreso:
+            primeros = (
+                select(func.min(HistorialPipeline.created_at).label("ingreso"))
+                .join(Solicitud, Solicitud.id == HistorialPipeline.oportunidad_id)
+                .where(
+                    HistorialPipeline.empresa_id == empresa_id,
+                    HistorialPipeline.etapa_nueva.in_(nombres_ingreso),
+                    *filtradas,
+                )
+                .group_by(HistorialPipeline.oportunidad_id, HistorialPipeline.candidato_id)
+                .subquery()
+            )
+            mes_ingreso = func.date_trunc("month", primeros.c.ingreso)
+            ingresos = {
+                _clave_mes(f.mes): f.ingresos
+                for f in db.execute(
+                    select(mes_ingreso.label("mes"), func.count().label("ingresos"))
+                    .select_from(primeros)
+                    .where(*periodo.condicion(primeros.c.ingreso))
+                    .group_by(mes_ingreso)
+                ).all()
+            }
+
+        cerradas = {m.mes: m.busquedas_cerradas for m in tiempo_cierre.evolucion}
+        meses = periodo.meses(hoy, primer_dato)
+        return RMGerencial(
+            volumen=[
+                RMVolumenMes(
+                    mes=clave,
+                    abiertas=aperturas[clave].abiertas if clave in aperturas else 0,
+                    cerradas=cerradas.get(clave, 0),
+                    canceladas=aperturas[clave].canceladas if clave in aperturas else 0,
+                )
+                for clave in meses
+            ],
+            ingresos=[RMIngresosMes(mes=clave, ingresos=ingresos.get(clave, 0)) for clave in meses],
+            criterio_volumen=CRITERIO_VOLUMEN,
+            criterio_ingresos=CRITERIO_INGRESOS,
+        )
+
     # ---- opciones de los filtros ---------------------------------------------------------------------------------
 
     @staticmethod
-    def _opciones(db: Session, empresa_id: uuid.UUID, visibles: list, periodo: Periodo, hoy: date) -> RMOpciones:
-        """Áreas y seniorities que existen en las búsquedas que ve el usuario, y los años con datos."""
-
-        def valores(columna) -> list[str]:
-            limpio = func.trim(columna)
-            return list(
-                db.scalars(
-                    select(limpio).where(*visibles, columna.isnot(None), limpio != "").distinct().order_by(limpio)
-                ).all()
-            )
-
-        areas = valores(Solicitud.area)
-        # Seniorities en el orden del catálogo (Trainee, Junior...); los que no están en el catálogo, al final
-        catalogo = [
-            n.casefold()
-            for n in db.scalars(select(RecruitingNivelSeniority.nombre).order_by(RecruitingNivelSeniority.id))
-        ]
-        seniorities = sorted(
-            valores(Solicitud.seniority),
-            key=lambda s: (catalogo.index(s.casefold()) if s.casefold() in catalogo else len(catalogo), s.casefold()),
-        )
-
+    def _primer_dato(db: Session, empresa_id: uuid.UUID, visibles: list) -> date | None:
+        """Fecha del primer dato que ve el usuario (apertura de búsqueda o postulación): desde ahí van los años del
+        filtro y los meses de los gráficos con «Todos los años»."""
         primera_busqueda, primera_postulacion = db.execute(
             select(
                 select(func.min(Solicitud.fecha_creacion)).where(*visibles).scalar_subquery(),
@@ -571,8 +681,25 @@ class MetricasDashboardService:
                 .scalar_subquery(),
             )
         ).one()
-        anios_con_datos = [f.year for f in (primera_busqueda, primera_postulacion) if f is not None]
-        desde = max(ANIO_MINIMO_PERIODO, min(anios_con_datos, default=hoy.year))
-        hasta = max(hoy.year, periodo.anio)
-        anios = sorted(set(range(desde, hasta + 1)) | {periodo.anio})
-        return RMOpciones(areas=areas, seniorities=seniorities, anios=anios)
+        fechas = [f.date() if isinstance(f, datetime) else f for f in (primera_busqueda, primera_postulacion) if f]
+        return min(fechas, default=None)
+
+    @staticmethod
+    def _opciones(db: Session, empresa_id: uuid.UUID, primer_dato: date | None, hoy: date) -> RMOpciones:
+        """Áreas (departamentos de Nómina de la empresa activa), los niveles del catálogo de seniority y los años con
+        datos. Las áreas no dependen del período ni del alcance: son el catálogo de la empresa."""
+        nombre = func.trim(Departamento.nombre)
+        areas = list(
+            db.scalars(
+                select(nombre)
+                .where(Departamento.empresa_id == empresa_id, Departamento.deleted_at.is_(None), nombre != "")
+                .distinct()
+                .order_by(nombre)
+            ).all()
+        )
+        # Catálogo global (sin empresa_id), en su orden: Trainee, Junior, Semi Senior, Senior
+        seniorities = list(
+            db.scalars(select(RecruitingNivelSeniority.nombre).order_by(RecruitingNivelSeniority.id)).all()
+        )
+        desde = max(ANIO_MINIMO_PERIODO, min(primer_dato.year if primer_dato else hoy.year, hoy.year))
+        return RMOpciones(areas=areas, seniorities=seniorities, anios=list(range(desde, hoy.year + 1)))

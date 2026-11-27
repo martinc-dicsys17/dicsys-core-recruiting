@@ -26,7 +26,7 @@ const maximo = computed(() => Math.max(0, ...props.distribucion.map((d) => d.can
           <td class="py-1">
             <div class="flex items-center gap-2">
               <div
-                class="h-3 rounded-r bg-dark-400"
+                class="h-3 rounded-r bg-primary-200"
                 :style="{ width: `${anchoBarra(fila.cantidad, maximo) * 0.75}%` }"
                 aria-hidden="true"
               ></div>

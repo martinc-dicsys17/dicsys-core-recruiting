@@ -1,41 +1,36 @@
 <script setup lang="ts">
-import { BarChart3, Bell, Briefcase, LayoutDashboard } from '@lucide/vue'
+import { BarChart3 } from '@lucide/vue'
 import Button from 'primevue/button'
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
+import AnalisisExternos from './components/AnalisisExternos.vue'
 import BarraFiltros from './components/BarraFiltros.vue'
-import VistaGerencial from './components/VistaGerencial.vue'
+import EvolucionYVolumen from './components/EvolucionYVolumen.vue'
 import VistaOperativa from './components/VistaOperativa.vue'
 import { useMetricasDashboard } from './composables/useMetricasDashboard'
-import { filtrosDesdeQuery, filtrosPorDefecto, queryDesdeFiltros, resumenFiltros, vistaDesdeQuery } from './filtros'
-import type { FiltrosDashboard, Vista } from './types'
+import { filtrosDesdeQuery, filtrosPorDefecto, queryDesdeFiltros, resumenFiltros } from './filtros'
+import type { FiltrosDashboard } from './types'
 
 /**
- * Dashboard de Recruiting: métricas del área con filtros de período, área y seniority, en dos vistas (operativa y
- * gerencial) sobre la misma respuesta. Filtros y vista viven en la URL: se pueden compartir y se conservan al cambiar
- * de vista. La cuenta admin@admin.com no llega acá: Flask la lleva a su Manager Dashboard.
+ * Dashboard de Recruiting: métricas del área con filtros de período, área y seniority, todo en una pantalla. Los filtros
+ * viven en la URL: se pueden compartir. El rol Administrador de Dicsys Core ve el Manager Dashboard: además, el
+ * volumen de búsquedas, los ingresos y la evolución por mes, y el análisis de usuarios externos. Lo decide el backend
+ * por el rol: manda `gerencial` solo a ese rol (el rol Usuario ve el Dashboard normal).
  */
 const ruta = useRoute()
 const router = useRouter()
 const hoy = new Date()
 
 const filtros = computed(() => filtrosDesdeQuery(ruta.query, hoy))
-const vista = computed(() => vistaDesdeQuery(ruta.query))
 const metricas = useMetricasDashboard(filtros)
 const datos = computed(() => metricas.data.value)
 const actualizando = computed(() => metricas.isFetching.value && metricas.isPlaceholderData.value)
 const error = computed(() => (metricas.isError.value && !datos.value ? metricas.error.value : null))
 const sinAcceso = computed(() => error.value !== null && 'estado' in error.value && error.value.estado === 403)
 
-const cambiarFiltros = (nuevos: FiltrosDashboard) => void router.push({ query: queryDesdeFiltros(nuevos, vista.value) })
+const cambiarFiltros = (nuevos: FiltrosDashboard) => void router.push({ query: queryDesdeFiltros(nuevos) })
 const restablecer = () => cambiarFiltros(filtrosPorDefecto(hoy))
-const cambiarVista = (nueva: Vista) => void router.replace({ query: queryDesdeFiltros(filtros.value, nueva) })
-
-const VISTAS: { valor: Vista; nombre: string; descripcion: string; icono: typeof BarChart3 }[] = [
-  { valor: 'operativa', nombre: 'Vista operativa', descripcion: 'Seguimiento del equipo y del pipeline', icono: LayoutDashboard },
-  { valor: 'gerencial', nombre: 'Vista gerencial', descripcion: 'Estado general del área', icono: Briefcase },
-]
 
 function fechaCorta(iso: string): string {
   const [anio, mes, dia] = iso.split('-')
@@ -57,50 +52,23 @@ function fechaCorta(iso: string): string {
           <p class="mt-0.5 text-sm text-dark-500">Métricas del área: cierre de búsquedas, conversión, ofertas y cancelación</p>
         </div>
       </div>
-      <a
-        href="/recruiting/dashboard/actividad"
-        class="inline-flex items-center gap-2 rounded-xl border border-dark-200 bg-white px-4 py-2 text-sm font-medium text-dark-700 shadow-xs transition-colors hover:border-primary-300 hover:bg-primary-50/40"
-        data-testid="enlace-actividad"
-      >
-        <Bell class="h-4 w-4" /> Actividad y avisos
-      </a>
     </header>
 
     <BarraFiltros :filtros="filtros" :opciones="datos?.opciones" :hoy="hoy" @cambiar="cambiarFiltros" @restablecer="restablecer" />
 
-    <div class="flex flex-wrap items-end justify-between gap-3 border-b border-dark-200">
-      <div class="flex gap-1" role="tablist" aria-label="Vistas del dashboard">
-        <button
-          v-for="v in VISTAS"
-          :key="v.valor"
-          type="button"
-          role="tab"
-          :aria-selected="vista === v.valor"
-          :title="v.descripcion"
-          class="-mb-px inline-flex items-center gap-2 border-b-2 px-4 py-2.5 text-sm transition-colors"
-          :class="
-            vista === v.valor
-              ? 'border-primary-600 font-bold text-primary-700'
-              : 'border-transparent font-medium text-dark-500 hover:border-dark-300 hover:text-dark-700'
-          "
-          :data-testid="`pestana-${v.valor}`"
-          @click="cambiarVista(v.valor)"
-        >
-          <component :is="v.icono" class="h-4 w-4" /> {{ v.nombre }}
-        </button>
-      </div>
-      <p v-if="datos" class="pb-2 text-xs text-dark-500" data-testid="resumen-filtros">
-        <span class="font-semibold text-dark-700">{{ resumenFiltros(datos.filtros.periodo.etiqueta, datos.filtros.area, datos.filtros.seniority) }}</span>
+    <p v-if="datos" class="-mt-1 px-1 text-right text-xs text-dark-500" data-testid="resumen-filtros">
+      <span class="font-semibold text-dark-700">{{ resumenFiltros(datos.filtros.periodo.etiqueta, datos.filtros.area, datos.filtros.seniority) }}</span>
+      <template v-if="datos.filtros.periodo.desde && datos.filtros.periodo.hasta">
         · del {{ fechaCorta(datos.filtros.periodo.desde) }} al {{ fechaCorta(datos.filtros.periodo.hasta) }}
-      </p>
-    </div>
+      </template>
+    </p>
 
-    <div v-if="sinAcceso" class="rounded-2xl border border-dark-200 bg-white px-6 py-12 text-center" data-testid="dashboard-sin-acceso">
+    <div v-if="sinAcceso" class="rounded-2xl border border-dark-100 bg-white px-6 py-12 text-center shadow-soft" data-testid="dashboard-sin-acceso">
       <p class="text-sm text-dark-600">{{ error?.message }}</p>
-      <a href="/recruiting/dashboard" class="mt-3 inline-block text-sm font-medium text-primary-700 hover:underline">Ir a mi dashboard</a>
+      <a href="/recruiting/dashboard" class="mt-3 inline-block text-sm font-medium text-primary-600 hover:underline">Ir a mi dashboard</a>
     </div>
 
-    <div v-else-if="error" class="rounded-2xl border border-dark-200 bg-white px-6 py-12 text-center" data-testid="dashboard-error">
+    <div v-else-if="error" class="rounded-2xl border border-dark-100 bg-white px-6 py-12 text-center shadow-soft" data-testid="dashboard-error">
       <p class="mb-3 text-sm text-dark-600">{{ error.message }}</p>
       <Button label="Reintentar" size="small" @click="metricas.refetch()" />
     </div>
@@ -111,15 +79,17 @@ function fechaCorta(iso: string): string {
 
     <div
       v-else
-      role="tabpanel"
       class="transition-opacity duration-200"
       :class="actualizando ? 'pointer-events-none opacity-60' : ''"
       :aria-busy="actualizando"
     >
-      <VistaOperativa v-if="vista === 'operativa'" :datos="datos" />
-      <VistaGerencial v-else :datos="datos" />
+      <VistaOperativa :datos="datos" :completo="!!datos.gerencial" />
+      <template v-if="datos.gerencial">
+        <EvolucionYVolumen class="mt-6" :datos="datos" :gerencial="datos.gerencial" />
+        <AnalisisExternos class="mt-6" :periodo="datos.filtros.periodo" />
+      </template>
 
-      <ul class="mt-6 space-y-1 text-xs text-dark-400" data-testid="dashboard-notas">
+      <ul class="mt-4 space-y-0.5 text-xs text-dark-400" data-testid="dashboard-notas">
         <li v-for="nota in datos.notas" :key="nota">{{ nota }}</li>
       </ul>
     </div>

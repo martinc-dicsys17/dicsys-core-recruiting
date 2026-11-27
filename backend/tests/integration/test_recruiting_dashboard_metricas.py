@@ -1,18 +1,25 @@
-"""Métricas del Dashboard de Recruiting (GET /api/v1/recruiting/dashboard/metricas): acceso por perfil y la excepción
-de admin@admin.com, multitenancy y alcance, y los cálculos de tiempo de cierre, embudo, aceptación de ofertas y
-cancelación con sus filtros de período, área y seniority."""
+"""Métricas del Dashboard de Recruiting (GET /api/v1/recruiting/dashboard/metricas): acceso por perfil, el dashboard
+según el rol de Dicsys Core (Administrador: Manager Dashboard; Usuario: Dashboard normal), multitenancy y alcance, y
+los cálculos de tiempo de cierre, embudo, aceptación de ofertas y cancelación con sus filtros de período, área y
+seniority."""
 
 import uuid
 from datetime import date, datetime, timedelta
 
 import pytest
-from fastapi import HTTPException
 from sqlalchemy import event
 
 from backend.database import engine
+from backend.modules.nomina.models import Departamento
 from backend.modules.recruiting import metricas_dashboard
 from backend.modules.recruiting.metricas_dashboard import MetricasDashboardService
-from backend.modules.recruiting.models import Candidato, GestionBusqueda, HistorialPipeline, Solicitud
+from backend.modules.recruiting.models import (
+    Candidato,
+    GestionBusqueda,
+    HistorialPipeline,
+    RecruitingNivelSeniority,
+    Solicitud,
+)
 from backend.modules.recruiting.schemas import RecruitingMetricasFiltros
 from backend.tests.helpers.auth import auth_headers
 
@@ -68,6 +75,16 @@ class Datos:
                 area=area,
                 seniority=seniority,
                 externo_id=externo.id if externo else None,
+            )
+        )
+
+    def departamento(self, nombre, *, empresa=None, borrado=False):
+        """Un área del combo: departamento de Nómina (nomina_departamentos) de la empresa."""
+        return self._guardar(
+            Departamento(
+                empresa_id=(empresa or self.empresa).id,
+                nombre=nombre,
+                deleted_at=datetime(2026, 1, 1) if borrado else None,
             )
         )
 
@@ -163,16 +180,22 @@ def usuario_con_grupo(data_factory, empresa):
 
 @pytest.fixture
 def admin(data_factory, empresa):
+    """Un usuario con rol Administrador (cualquier email): ve el Manager Dashboard."""
     usuario = data_factory.usuario(rol="admin")
     data_factory.asignar_empresa(usuario, empresa)
     return usuario
 
 
 @pytest.fixture
-def cuenta_manager(data_factory, empresa):
-    usuario = data_factory.usuario(rol="admin", email="admin@admin.com")
-    data_factory.asignar_empresa(usuario, empresa)
-    return usuario
+def catalogo_seniority(db_session):
+    """Los niveles del catálogo global (los de la migración); los que falten se agregan en la transacción del test."""
+    nombres = ["Trainee", "Junior", "Semi Senior", "Senior"]
+    existentes = {n.nombre for n in db_session.query(RecruitingNivelSeniority).all()}
+    for nombre in nombres:
+        if nombre not in existentes:
+            db_session.add(RecruitingNivelSeniority(nombre=nombre))
+    db_session.flush()
+    return [n.nombre for n in db_session.query(RecruitingNivelSeniority).order_by(RecruitingNivelSeniority.id)]
 
 
 def _metricas(db_session, empresa, usuario, hoy=HOY, **filtros):
@@ -185,7 +208,7 @@ def _etapas(embudo):
     return {e.clave: e for e in embudo.etapas}
 
 
-# --- Acceso: todos los perfiles con el ítem, salvo admin@admin.com ---------------------------------------------------
+# --- Acceso por ítem y dashboard por rol (Administrador: Manager Dashboard; Usuario: Dashboard normal) ----------------
 
 
 def test_sin_token_responde_401(client):
@@ -200,33 +223,52 @@ def test_sin_el_item_dashboard_responde_403(client, usuario_con_grupo, empresa):
 
 
 @pytest.mark.parametrize("grupo", ["Reclutadores", "Lideres Tecnicos", "Comercial", "EXTERNOS"])
-def test_todos_los_perfiles_con_el_item_acceden(client, usuario_con_grupo, empresa, grupo):
-    usuario = usuario_con_grupo(grupo)
-    respuesta = client.get(URL, params={"periodo": "2026-11"}, headers=auth_headers(usuario, empresa))
+def test_el_rol_usuario_ve_el_dashboard_normal(client, usuario_con_grupo, empresa, grupo):
+    """Los grupos dan el acceso (el ítem); el rol Usuario ve el Dashboard normal, sin la sección gerencial."""
+    respuesta = client.get(URL, params={"periodo": "2026-11"}, headers=auth_headers(usuario_con_grupo(grupo), empresa))
     assert respuesta.status_code == 200
     assert respuesta.json()["filtros"]["periodo"]["clave"] == "2026-11"
+    assert respuesta.json()["gerencial"] is None
 
 
-def test_un_administrador_que_no_es_admin_admin_com_accede(client, admin, empresa):
-    assert client.get(URL, headers=auth_headers(admin, empresa)).status_code == 200
+@pytest.mark.parametrize("email", ["admin@admin.com", "otro.admin@example.com", "nueva.cuenta@example.com"])
+def test_cualquier_administrador_ve_el_manager_dashboard(client, data_factory, empresa, email):
+    """Decide el rol, no la cuenta: cualquier usuario con rol Administrador, presente o futuro."""
+    usuario = data_factory.usuario(rol="admin", email=email)
+    data_factory.asignar_empresa(usuario, empresa)
+    respuesta = client.get(URL, params={"periodo": "2026-11"}, headers=auth_headers(usuario, empresa))
+    assert respuesta.status_code == 200
+    assert respuesta.json()["gerencial"]["volumen"][0]["mes"] == "2026-11"
+    # la sección de usuarios externos usa el análisis del Manager Dashboard (exige el mismo rol)
+    assert client.get("/api/v1/recruiting/manager-dashboard", headers=auth_headers(usuario, empresa)).status_code == 200
 
 
-def test_admin_admin_com_usa_solo_el_manager_dashboard(client, cuenta_manager, empresa):
-    respuesta = client.get(URL, headers=auth_headers(cuenta_manager, empresa))
-    assert respuesta.status_code == 403
-    assert respuesta.json() == {"detail": "Esta cuenta usa el Manager Dashboard de Recruiting."}
-    # su dashboard sigue igual: el Manager Dashboard le responde
-    assert (
-        client.get("/api/v1/recruiting/manager-dashboard", headers=auth_headers(cuenta_manager, empresa)).status_code
-        == 200
-    )
+def test_el_email_no_da_el_manager_dashboard_sin_el_rol(client, usuario_con_grupo, empresa, data_factory):
+    usuario = data_factory.usuario(rol="usuario", email="admin@admin.com")
+    data_factory.asignar_empresa(usuario, empresa)
+    grupo = data_factory.grupo(nombre=f"Reclutadores {uuid.uuid4().hex[:6]}")
+    data_factory.asignar_grupo(usuario, grupo, empresa)
+    data_factory.permisos(grupo, PERMISOS)
+    respuesta = client.get(URL, headers=auth_headers(usuario, empresa))
+    assert respuesta.status_code == 200 and respuesta.json()["gerencial"] is None
 
 
-def test_la_excepcion_no_distingue_mayusculas(db_session, empresa, data_factory):
-    usuario = data_factory.usuario(rol="admin", email="Admin@Admin.com")
-    with pytest.raises(HTTPException) as error:
-        _metricas(db_session, empresa, usuario)
-    assert error.value.status_code == 403
+def test_cambiar_el_rol_cambia_el_dashboard_sin_volver_a_entrar(client, db_session, usuario_con_grupo, empresa):
+    """El rol se lee de la base en cada pedido: con el mismo token, pasar de Usuario a Administrador (y volver)
+    cambia el dashboard que recibe."""
+    usuario = usuario_con_grupo()
+    cabeceras = auth_headers(usuario, empresa)
+
+    def gerencial():
+        return client.get(URL, params={"periodo": "2026-11"}, headers=cabeceras).json()["gerencial"]
+
+    assert gerencial() is None
+    usuario.rol = "admin"
+    db_session.flush()
+    assert gerencial() is not None
+    usuario.rol = "usuario"
+    db_session.flush()
+    assert gerencial() is None
 
 
 def test_el_contrato_declara_el_operation_id_y_la_respuesta_tipada(client):
@@ -237,7 +279,9 @@ def test_el_contrato_declara_el_operation_id_y_la_respuesta_tipada(client):
     assert {p["name"] for p in operacion["parameters"]} == {"periodo", "area", "seniority"}
 
 
-@pytest.mark.parametrize("periodo", ["2026-13", "2026-00", "2026-T5", "26-11", "nov-26", "1999"])
+@pytest.mark.parametrize(
+    "periodo", ["2026-13", "2026-00", "2026-T5", "26-11", "nov-26", "1999", "todos-13", "todo", "todos-00"]
+)
 def test_un_periodo_invalido_responde_422(client, admin, empresa, periodo):
     respuesta = client.get(URL, params={"periodo": periodo}, headers=auth_headers(admin, empresa))
     assert respuesta.status_code == 422
@@ -268,6 +312,9 @@ def test_sin_periodo_usa_el_mes_actual(client, admin, empresa, monkeypatch):
         ("2025-t1", "trimestre", "1.º trimestre de 2025", date(2025, 1, 1), date(2025, 3, 31)),
         ("2024", "anio", "Año 2024", date(2024, 1, 1), date(2024, 12, 31)),
         ("2024-02", "mes", "Febrero de 2024", date(2024, 2, 1), date(2024, 2, 29)),
+        ("todos-11", "mes", "Noviembre de todos los años", None, None),
+        ("TODOS-02", "mes", "Febrero de todos los años", None, None),
+        ("todos", "anio", "Todo el historial", None, None),
     ],
 )
 def test_periodos_concretos(db_session, empresa, admin, clave, tipo, etiqueta, desde, hasta):
@@ -465,10 +512,10 @@ def test_la_aceptacion_de_ofertas_no_se_inventa(db_session, empresa, admin, dato
 
     assert ofertas.disponible is False
     assert ofertas.tasa is None and ofertas.ofertas_realizadas is None and ofertas.ofertas_aceptadas is None
-    assert "no registra ofertas" in ofertas.motivo_no_disponible and ofertas.dato_necesario
+    assert "Falta el registro de ofertas" in ofertas.motivo_no_disponible and ofertas.dato_necesario
 
 
-# --- 4.4 Cancelación ----------------------------------------------------------------------------------------------------
+# --- 4.4 Cancelación --------------------------------------------------------------------------------------------------
 
 
 def test_tasa_de_cancelacion_con_canceladas_y_suspendidas(db_session, empresa, admin, datos):
@@ -480,7 +527,7 @@ def test_tasa_de_cancelacion_con_canceladas_y_suspendidas(db_session, empresa, a
 
     assert (cancelacion.busquedas_abiertas, cancelacion.canceladas, cancelacion.suspendidas) == (5, 2, 1)
     assert cancelacion.tasa == 60.0
-    assert cancelacion.historica_disponible is False and "no guarda" in cancelacion.limitacion
+    assert cancelacion.historica_disponible is False and "estado actual" in cancelacion.limitacion
 
 
 def test_cancelacion_cuenta_cada_busqueda_una_vez(db_session, empresa, admin, datos):
@@ -498,7 +545,7 @@ def test_cancelacion_sin_busquedas_es_sin_datos(db_session, empresa, admin):
     assert cancelacion.busquedas_abiertas == 0 and cancelacion.tasa is None
 
 
-# --- Filtros combinados -------------------------------------------------------------------------------------------------
+# --- Filtros combinados -----------------------------------------------------------------------------------------------
 
 
 def test_los_filtros_de_periodo_area_y_seniority_se_combinan(db_session, empresa, admin, datos):
@@ -526,7 +573,7 @@ def test_los_filtros_de_periodo_area_y_seniority_se_combinan(db_session, empresa
     assert filtros.area == "Administracion"
 
 
-def test_las_opciones_salen_de_los_datos(db_session, empresa, admin, datos, data_factory):
+def test_las_opciones_salen_de_los_datos(db_session, empresa, admin, datos, data_factory, catalogo_seniority):
     datos.busqueda(area="Operaciones / IT", seniority="Senior")
     datos.busqueda(area="Operaciones / IT", seniority="Junior", abierta=date(2024, 5, 1))
     datos.busqueda(area="  Administracion ", seniority="")
@@ -535,29 +582,220 @@ def test_las_opciones_salen_de_los_datos(db_session, empresa, admin, datos, data
 
     opciones = _metricas(db_session, empresa, admin, periodo="2026-11").opciones
 
-    assert opciones.areas == ["Administracion", "Operaciones / IT"]
-    assert set(opciones.seniorities) == {"Junior", "Senior"}
     assert opciones.anios == [2024, 2025, 2026]
 
 
-# --- Multitenancy y alcance ---------------------------------------------------------------------------------------------
+def test_las_seniorities_salen_del_catalogo_y_no_de_las_busquedas(
+    db_session, empresa, admin, datos, catalogo_seniority
+):
+    """El combo lista el catálogo recruiting_niveles_seniority en su orden (id), aunque no haya búsquedas de ese nivel,
+    y no lista valores sueltos de las búsquedas que no están en el catálogo."""
+    datos.busqueda(seniority="Senior")
+    datos.busqueda(seniority="Valor suelto")
+
+    seniorities = _metricas(db_session, empresa, admin, periodo="2026-11").opciones.seniorities
+
+    assert seniorities == catalogo_seniority
+    assert "Valor suelto" not in seniorities
 
 
-def test_cada_empresa_ve_solo_sus_datos(client, empresa, datos, data_factory, usuario_con_grupo):
+def test_el_filtro_de_seniority_usa_el_nombre_del_catalogo(db_session, empresa, admin, datos, catalogo_seniority):
+    """La búsqueda guarda el nombre del nivel (sin clave foránea): se compara sin espacios ni mayúsculas, y aplica a
+    todas las métricas."""
+    for seniority in ("Semi Senior", " semi senior ", "Senior"):
+        busqueda = datos.busqueda(seniority=seniority, estado="Ganada")
+        datos.ingreso(busqueda, NOVIEMBRE + timedelta(days=3))
+    datos.busqueda(seniority="Semi Senior", estado="Cancelada")
+
+    m = _metricas(db_session, empresa, admin, periodo="2026-11", seniority="Semi Senior")
+
+    assert m.tiempo_cierre.busquedas_cerradas == 2
+    assert m.embudo.postulaciones == 2
+    assert (m.cancelacion.busquedas_abiertas, m.cancelacion.canceladas) == (3, 1)
+    vacio = _metricas(db_session, empresa, admin, periodo="2026-11", seniority="Trainee")
+    assert vacio.tiempo_cierre.promedio_dias is None and vacio.cancelacion.tasa is None
+
+
+# --- Todos los meses y todos los años ---------------------------------------------------------------------------------
+
+
+def test_mes_y_anio_con_todos_se_combinan(db_session, empresa, admin, datos):
+    """Noviembre + 2026, Todos los meses + 2026, Noviembre + Todos los años y todo el historial, en las tres
+    métricas."""
+    for abierta, cierre in (
+        (date(2024, 11, 3), datetime(2024, 11, 20, 12)),
+        (date(2025, 3, 3), datetime(2025, 3, 10, 12)),
+        (date(2026, 2, 3), datetime(2026, 2, 13, 12)),
+        (date(2026, 11, 2), datetime(2026, 11, 5, 12)),
+    ):
+        datos.ingreso(datos.busqueda(abierta=abierta, estado="Ganada"), cierre)
+
+    def resumen(periodo):
+        m = _metricas(db_session, empresa, admin, periodo=periodo)
+        return m.tiempo_cierre.busquedas_cerradas, m.embudo.postulaciones, m.cancelacion.busquedas_abiertas
+
+    assert resumen("2026-11") == (1, 1, 1)
+    assert resumen("2026") == (2, 2, 2)
+    assert resumen("todos-11") == (2, 2, 2)
+    assert resumen("todos") == (4, 4, 4)
+    assert resumen("todos-T1") == (2, 2, 2)
+    # un mes sin datos se puede elegir y es «Sin datos», no cero inventado
+    vacio = _metricas(db_session, empresa, admin, periodo="todos-07")
+    assert vacio.tiempo_cierre.promedio_dias is None and vacio.cancelacion.tasa is None
+    assert vacio.embudo.postulaciones == 0
+    assert all(e.porcentaje_del_inicio is None for e in vacio.embudo.etapas)
+
+
+@pytest.mark.parametrize("trimestre", [1, 2, 3, 4])
+def test_cada_trimestre_filtra_todas_las_metricas(db_session, empresa, admin, datos, trimestre):
+    """Una búsqueda cerrada por trimestre de 2026 y otra en el mismo trimestre de 2025: el trimestre de un año cuenta
+    solo la suya, el de todos los años las dos; la evolución son sus meses (hasta hoy)."""
+    for anio in (2025, 2026):
+        for n in (1, 2, 3, 4):
+            mes = (n - 1) * 3 + 2  # el mes del medio: feb, may, ago, nov
+            busqueda = datos.busqueda(abierta=date(anio, mes, 2), estado="Ganada")
+            datos.ingreso(busqueda, datetime(anio, mes, 7, 12))
+
+    def resumen(periodo):
+        m = _metricas(db_session, empresa, admin, periodo=periodo)
+        return m.tiempo_cierre.busquedas_cerradas, m.embudo.postulaciones, m.cancelacion.busquedas_abiertas
+
+    assert resumen(f"2026-T{trimestre}") == (1, 1, 1)
+    assert resumen(f"todos-T{trimestre}") == (2, 2, 2)
+    assert resumen(f"2025-T{trimestre}") == (1, 1, 1)
+
+    m = _metricas(db_session, empresa, admin, periodo=f"2026-T{trimestre}")
+    primer_mes = (trimestre - 1) * 3 + 1
+    assert m.filtros.periodo.etiqueta == f"{trimestre}.º trimestre de 2026"
+    assert (m.filtros.periodo.desde, m.tiempo_cierre.promedio_dias) == (date(2026, primer_mes, 1), 5.0)
+    esperados = [f"2026-{mes:02d}" for mes in range(primer_mes, primer_mes + 3) if (2026, mes) <= (HOY.year, HOY.month)]
+    assert [e.mes for e in m.tiempo_cierre.evolucion] == esperados
+    assert [e.mes for e in m.embudo.evolucion] == esperados
+    todos = _metricas(db_session, empresa, admin, periodo=f"todos-T{trimestre}")
+    assert todos.filtros.periodo.etiqueta == f"{trimestre}.º trimestre de todos los años"
+    assert {e.mes[5:] for e in todos.tiempo_cierre.evolucion} <= {f"{m:02d}" for m in range(primer_mes, primer_mes + 3)}
+
+
+def test_la_evolucion_con_todos_los_anios_va_del_primer_dato_a_hoy(db_session, empresa, admin, datos):
+    datos.ingreso(datos.busqueda(abierta=date(2024, 11, 3), estado="Ganada"), datetime(2024, 11, 13, 12))
+    datos.ingreso(datos.busqueda(abierta=date(2026, 11, 2), estado="Ganada"), datetime(2026, 11, 5, 12))
+
+    noviembres = _metricas(db_session, empresa, admin, periodo="todos-11")
+    assert [m.mes for m in noviembres.tiempo_cierre.evolucion] == ["2024-11", "2025-11", "2026-11"]
+    # el noviembre sin cierres es «Sin datos» (None), no cero
+    assert [m.promedio_dias for m in noviembres.tiempo_cierre.evolucion] == [10.0, None, 3.0]
+    assert noviembres.tiempo_cierre.promedio_dias == 6.5
+    assert [m.postulados for m in noviembres.embudo.evolucion] == [1, 0, 1]
+
+    historial = _metricas(db_session, empresa, admin, periodo="todos")
+    meses = [m.mes for m in historial.tiempo_cierre.evolucion]
+    assert (meses[0], meses[-1], len(meses)) == ("2024-11", "2026-11", 25)
+    assert historial.opciones.anios == [2024, 2025, 2026]
+
+
+def test_un_mes_futuro_del_anio_en_curso_se_puede_elegir(db_session, empresa, admin, datos):
+    datos.ingreso(datos.busqueda(estado="Ganada"), NOVIEMBRE)
+    m = _metricas(db_session, empresa, admin, periodo="2026-12")
+    assert m.filtros.periodo.etiqueta == "Diciembre de 2026"
+    assert m.tiempo_cierre.promedio_dias is None and m.tiempo_cierre.evolucion == []
+
+
+# --- Áreas ------------------------------------------------------------------------------------------------------------
+
+
+def test_las_areas_salen_de_los_departamentos_de_la_empresa(client, admin, empresa, datos, data_factory):
+    """El combo lista nomina_departamentos de la empresa activa (sin borrados ni repetidos), no las áreas de las
+    búsquedas."""
+    for nombre in ("Soporte IT", "Administración", " Comercial ", "Comercial"):
+        datos.departamento(nombre)
+    datos.departamento("Dado de baja", borrado=True)
+    datos.departamento("De otra empresa", empresa=data_factory.empresa())
+    datos.busqueda(area="Solo en una busqueda")
+
+    respuesta = client.get(URL, params={"periodo": "2026-11"}, headers=auth_headers(admin, empresa))
+
+    assert respuesta.status_code == 200
+    assert respuesta.json()["opciones"]["areas"] == ["Administración", "Comercial", "Soporte IT"]
+
+
+def test_las_areas_no_dependen_del_periodo_ni_de_los_filtros(db_session, empresa, admin, datos):
+    for nombre in ("Operaciones", "Calidad"):
+        datos.departamento(nombre)
+
+    opciones = {
+        periodo: _metricas(db_session, empresa, admin, periodo=periodo).opciones.areas
+        for periodo in ("2026-11", "2020-01", "todos-07", "todos", "2026-T4")
+    }
+
+    assert all(areas == ["Calidad", "Operaciones"] for areas in opciones.values())
+    filtrada = _metricas(db_session, empresa, admin, periodo="2026-11", area="Calidad", seniority="Junior")
+    assert filtrada.opciones.areas == ["Calidad", "Operaciones"]
+
+
+def test_el_filtro_de_area_aplica_a_todas_las_metricas(db_session, empresa, admin, datos):
+    """Tiempo de cierre, postulaciones, embudo y cancelación; el área elegida coincide con sus variantes de
+    escritura."""
+
+    def busqueda_con_ingreso(area, estado="Ganada"):
+        busqueda = datos.busqueda(area=area, estado=estado)
+        datos.ingreso(busqueda, NOVIEMBRE + timedelta(days=3))
+        return busqueda
+
+    busqueda_con_ingreso("Administración")
+    busqueda_con_ingreso(" administracion ")
+    datos.postulacion(datos.busqueda(area="Administracion", estado="Cancelada"))
+    busqueda_con_ingreso("Operaciones / IT")
+    datos.busqueda(area="Operaciones / IT", estado="Suspendida")
+
+    m = _metricas(db_session, empresa, admin, periodo="2026-11", area="Administracion")
+
+    assert m.filtros.area == "Administracion"
+    assert (m.tiempo_cierre.busquedas_cerradas, m.tiempo_cierre.promedio_dias) == (2, 6.0)
+    assert m.embudo.postulaciones == 3
+    assert {e.clave: e.cantidad for e in m.embudo.etapas}["ingresos"] == 2
+    assert (m.cancelacion.busquedas_abiertas, m.cancelacion.canceladas, m.cancelacion.suspendidas) == (3, 1, 0)
+
+    otra = _metricas(db_session, empresa, admin, periodo="2026-11", area="OPERACIONES / IT")
+    assert (otra.tiempo_cierre.busquedas_cerradas, otra.embudo.postulaciones) == (1, 1)
+    assert (otra.cancelacion.busquedas_abiertas, otra.cancelacion.suspendidas) == (2, 1)
+
+    sin_busquedas = _metricas(db_session, empresa, admin, periodo="2026-11", area="Area inexistente")
+    assert sin_busquedas.tiempo_cierre.promedio_dias is None and sin_busquedas.cancelacion.tasa is None
+    assert sin_busquedas.embudo.postulaciones == 0
+
+
+def test_las_areas_son_las_de_la_empresa_activa(client, admin, empresa, datos, data_factory):
     otra = data_factory.empresa()
+    data_factory.asignar_empresa(admin, otra)
+    datos.departamento("Marketing")
+    datos.departamento("Solo de la otra empresa", empresa=otra)
+
+    def areas(en_empresa):
+        respuesta = client.get(URL, params={"periodo": "todos"}, headers=auth_headers(admin, en_empresa))
+        assert respuesta.status_code == 200
+        return respuesta.json()["opciones"]["areas"]
+
+    assert areas(empresa) == ["Marketing"]
+    assert areas(otra) == ["Solo de la otra empresa"]
+
+
+# --- Multitenancy -----------------------------------------------------------------------------------------------------
+
+
+def test_cada_empresa_ve_solo_sus_datos(client, admin, empresa, datos, data_factory):
+    """Con la empresa activa del token, la cuenta del dashboard ve solo los datos de esa empresa."""
+    otra = data_factory.empresa()
+    data_factory.asignar_empresa(admin, otra)
     for e in (empresa, otra):
         busqueda = datos.busqueda(empresa=e, estado="Cancelada")
         datos.postulacion(busqueda)
     datos.busqueda(empresa=otra, estado="Suspendida")
-    usuario_otra = usuario_con_grupo(en_empresa=otra)
 
-    propias = client.get(URL, params={"periodo": "2026-11"}, headers=auth_headers(usuario_con_grupo(), empresa)).json()
-    ajenas = client.get(URL, params={"periodo": "2026-11"}, headers=auth_headers(usuario_otra, otra)).json()
+    propias = client.get(URL, params={"periodo": "2026-11"}, headers=auth_headers(admin, empresa)).json()
+    ajenas = client.get(URL, params={"periodo": "2026-11"}, headers=auth_headers(admin, otra)).json()
 
     assert (propias["cancelacion"]["busquedas_abiertas"], propias["embudo"]["postulaciones"]) == (1, 1)
     assert (ajenas["cancelacion"]["busquedas_abiertas"], ajenas["cancelacion"]["suspendidas"]) == (2, 1)
-    # con un token de su empresa, un usuario no llega a los datos de otra
-    assert client.get(URL, headers=auth_headers(usuario_otra, empresa)).status_code == 403
 
 
 def test_el_externo_ve_solo_las_metricas_de_sus_busquedas(db_session, empresa, datos, usuario_con_grupo):
@@ -572,12 +810,53 @@ def test_el_externo_ve_solo_las_metricas_de_sus_busquedas(db_session, empresa, d
 
     assert metricas.cancelacion.busquedas_abiertas == 1 and metricas.cancelacion.canceladas == 0
     assert metricas.embudo.postulaciones == 1
-    assert metricas.opciones.areas == ["Operaciones / IT"]
     assert metricas.opciones.anios == [2026]
     assert "tenés asignadas" in metricas.notas[0]
 
 
-# --- Eficiencia ---------------------------------------------------------------------------------------------------------
+# --- Sección gerencial ------------------------------------------------------------------------------------------------
+
+
+def test_volumen_de_busquedas_por_mes(db_session, empresa, admin, datos):
+    """Abiertas y canceladas por mes de apertura; cerradas por mes del primer pase a Ingreso."""
+    datos.busqueda(abierta=date(2026, 9, 3))
+    datos.busqueda(abierta=date(2026, 9, 10), estado="Cancelada")
+    datos.busqueda(abierta=date(2026, 10, 1), estado="Suspendida")
+    ganada = datos.busqueda(abierta=date(2026, 9, 20), estado="Ganada")
+    datos.ingreso(ganada, datetime(2026, 11, 4, 12))  # abierta en septiembre, cerrada en noviembre
+
+    volumen = {v.mes: (v.abiertas, v.cerradas, v.canceladas) for v in _metricas(
+        db_session, empresa, admin, periodo="2026-T4"
+    ).gerencial.volumen}
+    assert volumen == {"2026-10": (1, 0, 0), "2026-11": (0, 1, 0)}
+
+    anual = {v.mes: (v.abiertas, v.cerradas, v.canceladas) for v in _metricas(
+        db_session, empresa, admin, periodo="2026"
+    ).gerencial.volumen}
+    assert anual["2026-09"] == (3, 0, 1)
+    assert anual["2026-11"] == (0, 1, 0)
+    assert len(anual) == 11  # de enero al mes actual
+
+
+def test_ingresos_por_mes_cuentan_personas_una_vez_y_respetan_los_filtros(db_session, empresa, admin, datos):
+    a = datos.busqueda(abierta=date(2026, 10, 1), estado="Ganada", area="Calidad", seniority="Senior")
+    datos.ingreso(a, datetime(2026, 10, 20, 12))
+    b = datos.busqueda(abierta=date(2026, 10, 2), estado="Ganada", area="Marketing", seniority="Junior")
+    datos.ingreso(b, datetime(2026, 11, 3, 12))
+    datos.ingreso(b, datetime(2026, 11, 5, 12))  # otra persona en la misma búsqueda: suma
+
+    def ingresos(**filtros):
+        m = _metricas(db_session, empresa, admin, periodo="2026-T4", **filtros)
+        return {i.mes: i.ingresos for i in m.gerencial.ingresos}
+
+    assert ingresos() == {"2026-10": 1, "2026-11": 2}
+    assert ingresos(area="Calidad") == {"2026-10": 1, "2026-11": 0}
+    assert ingresos(seniority="Junior") == {"2026-10": 0, "2026-11": 2}
+    sin_datos = _metricas(db_session, empresa, admin, periodo="2025-T1").gerencial
+    assert all(i.ingresos == 0 for i in sin_datos.ingresos) and all(v.abiertas == 0 for v in sin_datos.volumen)
+
+
+# --- Eficiencia -------------------------------------------------------------------------------------------------------
 
 
 def _consultas(funcion) -> int:

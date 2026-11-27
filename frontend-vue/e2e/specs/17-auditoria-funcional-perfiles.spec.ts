@@ -401,13 +401,12 @@ test.describe('3. circuito entre usuarios y consistencia', () => {
   })
 })
 
-test.describe('4. ADMINISTRADOR: Manager Dashboard', () => {
+test.describe('4. ADMINISTRADOR: Dashboard completo (reemplaza al Manager Dashboard)', () => {
   test.use({ storageState: estadoDe('admin') })
 
-  test('el Dashboard lleva al Manager Dashboard y muestra al externo de la corrida', async ({ page }) => {
+  test('el Dashboard muestra al externo de la corrida en «Usuarios externos»', async ({ page }) => {
     await page.goto('/recruiting/dashboard')
-    await expect(page).toHaveURL(/\/recruiting\/dashboard\/manager/)
-    await expect(page.getByTestId('recruiting-manager-dashboard')).toBeVisible()
-    await expect(page.getByTestId('recruiting-manager-dashboard')).toContainText('Ernesto', { timeout: 20_000 })
+    await expect(page).toHaveURL(/\/v2\/recruiting\/dashboard/)
+    await expect(page.getByTestId('panel-externos')).toContainText('Ernesto', { timeout: 20_000 })
   })
 })

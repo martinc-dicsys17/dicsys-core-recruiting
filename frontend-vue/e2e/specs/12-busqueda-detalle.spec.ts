@@ -169,13 +169,14 @@ test.describe('lectura', () => {
 test.describe('edición', () => {
   test.use({ storageState: estadoDe('autorizado') })
 
-  test('solo Descripción y Skills deseadas se editan; el resto queda bloqueado', async ({ page }) => {
+  test('solo Área, Descripción y Skills deseadas se editan; el resto queda bloqueado', async ({ page }) => {
     await abrir(page, busqueda.id)
     await page.getByTestId('editar').click()
     await expect(page.getByText('Modo Edición')).toBeVisible()
     const habilitados = page.locator('input:not([disabled]):not([type=file]), select:not([disabled]), textarea:not([disabled])')
     // Descripción, campo para tipear una skill deseada
     await expect(page.getByTestId('descripcion-editar')).toBeEnabled()
+    await expect(page.getByTestId('area-editar')).toBeEnabled()
     await expect(page.getByTestId('selector-deseadas').locator('input')).toBeEnabled()
     await expect(page.locator('input[placeholder="Ej: Senior Data Engineer"]')).toBeDisabled()
     await expect(page.getByTestId('selector-skills').locator('input')).toBeDisabled()
@@ -191,7 +192,7 @@ test.describe('edición', () => {
     expect(monitor.mutacionesDe(/PUT .*\/oportunidades\//)).toHaveLength(0)
   })
 
-  test('«Guardar Cambios» manda solo descripción y skills deseadas y se refleja en el backend', async ({ page, monitor }) => {
+  test('«Guardar Cambios» manda solo área, descripción y skills deseadas y se refleja en el backend', async ({ page, monitor }) => {
     await abrir(page, busqueda.id)
     await page.getByTestId('editar').click()
     await page.getByTestId('descripcion-editar').fill('  Nueva descripcion E2E  ')
@@ -205,11 +206,64 @@ test.describe('edición', () => {
     await expect(page.getByTestId('descripcion-busqueda')).toContainText('Nueva descripcion E2E')
     const puts = monitor.mutacionesDe(/PUT \/api\/v1\/recruiting\/oportunidades\//)
     expect(puts).toHaveLength(1)
-    expect(JSON.parse(puts[0]!.cuerpo!)).toEqual({ skills_deseadas: ['Terraform'], descripcion: 'Nueva descripcion E2E' })
+    // el área sin tocar viaja como estaba y el backend no la cambia
+    expect(JSON.parse(puts[0]!.cuerpo!)).toEqual({ skills_deseadas: ['Terraform'], descripcion: 'Nueva descripcion E2E', area: 'Operaciones / IT' })
     const real = await buscar(busqueda.id)
     expect(real.descripcion).toBe('Nueva descripcion E2E')
     expect(real.skills_deseadas).toEqual(['Terraform'])
     expect(real.titulo).toBe(TITULO)
+  })
+
+  test('el estado se edita desde la ficha: suspender y reactivar (Ganada no se elige a mano)', async ({ page, monitor }) => {
+    await abrir(page, busqueda.id)
+    await page.getByTestId('editar').click()
+    const estado = page.getByTestId('estado-editar')
+    await expect(estado).toHaveValue('Abierta')
+    await expect(estado.locator('option')).toHaveText(['Abierta', 'Pre-ingreso', 'Suspendida', 'Cancelada'])
+    await estado.selectOption('Suspendida')
+    await page.getByTestId('guardar-cambios').click()
+    await expect(page.getByTestId('toast')).toHaveText('Búsqueda actualizada correctamente.')
+    expect((await buscar(busqueda.id)).estado).toBe('Suspendida')
+    const puts = monitor.mutacionesDe(/PUT \/api\/v1\/recruiting\/oportunidades\//)
+    expect(JSON.parse(puts.at(-1)!.cuerpo!)).toMatchObject({ estado: 'Suspendida' })
+
+    // la tasa de cancelación del dashboard la cuenta como suspendida (mismo mes de apertura)
+    const mes = new Date().toISOString().slice(0, 7)
+    const metricas = await page.request.get(`/api/v1/recruiting/dashboard/metricas?periodo=${mes}`)
+    expect((await metricas.json()).cancelacion.suspendidas).toBeGreaterThanOrEqual(1)
+
+    // reactivar: vuelve a Abierta
+    await page.reload()
+    await page.getByTestId('editar').click()
+    await expect(page.getByTestId('estado-editar')).toHaveValue('Suspendida')
+    await page.getByTestId('estado-editar').selectOption('Abierta')
+    await page.getByTestId('guardar-cambios').click()
+    await expect(page.getByTestId('toast')).toHaveText('Búsqueda actualizada correctamente.')
+    expect((await buscar(busqueda.id)).estado).toBe('Abierta')
+  })
+
+  test('el área editada se guarda, se ve al volver a abrir y el filtro Área del Dashboard la encuentra', async ({ page }) => {
+    const area = `Area E2E ${SUFIJO}`
+    await abrir(page, busqueda.id)
+    await page.getByTestId('editar').click()
+    await expect(page.getByTestId('area-editar')).toHaveValue('Operaciones / IT')
+    await page.getByTestId('area-editar').fill(`  ${area}  `)
+    await page.getByTestId('guardar-cambios').click()
+    await expect(page.getByTestId('toast')).toHaveText('Búsqueda actualizada correctamente.')
+    expect((await buscar(busqueda.id)).area).toBe(area)
+
+    await page.reload()
+    await expect(page.getByText(area, { exact: true })).toBeVisible()
+    await page.getByTestId('editar').click()
+    await expect(page.getByTestId('area-editar')).toHaveValue(area)
+    await page.getByTestId('cancelar-edicion').click()
+
+    // el combo del Dashboard lista los departamentos de Nómina; el filtro compara con el área guardada en la búsqueda
+    const mes = new Date().toISOString().slice(0, 7)
+    const filtrado = await page.request.get(
+      `/api/v1/recruiting/dashboard/metricas?periodo=${mes}&area=${encodeURIComponent(area.toLowerCase())}`,
+    )
+    expect((await filtrado.json()).cancelacion.busquedas_abiertas).toBe(1)
   })
 
   test('un botón del catálogo agrega y vuelve a quitar la skill deseada', async ({ page }) => {

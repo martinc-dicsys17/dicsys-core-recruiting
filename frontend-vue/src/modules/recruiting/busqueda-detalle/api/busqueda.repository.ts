@@ -1,5 +1,6 @@
 import { ErrorApi, irAlLoginSiSesionVencida } from '../../candidato-nuevo/api/candidatos.repository'
 import type {
+  CambiosBusqueda,
   CandidatoAsignado,
   CandidatoSugerido,
   ExternoDisponible,
@@ -128,8 +129,8 @@ export const busquedaRepository = {
     return lista.filter((p) => typeof p === 'string' && p.trim())
   },
 
-  /** Edición parcial: solo viaja lo que se manda (la ficha edita Descripción y Skills deseadas). */
-  actualizar: (id: string, cambios: { skills_deseadas: string[]; descripcion: string | null }) =>
+  /** Edición parcial: solo viaja lo que se manda (la ficha edita Área, Descripción y Skills deseadas). */
+  actualizar: (id: string, cambios: CambiosBusqueda) =>
     enviarJson<Oportunidad>('PUT', `/oportunidades/${id}`, cambios, 'Ocurrió un error al actualizar la búsqueda.'),
 
   asignarReclutador: (id: string, nombre: string) =>

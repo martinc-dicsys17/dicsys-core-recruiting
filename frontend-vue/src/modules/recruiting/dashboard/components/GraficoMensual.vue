@@ -3,7 +3,7 @@ import { Table2 } from '@lucide/vue'
 import Tooltip from 'primevue/tooltip'
 import { computed, ref } from 'vue'
 
-import { etiquetaMes, SIN_DATOS } from '../filtros'
+import { etiquetaMes, etiquetasEje, SIN_DATOS } from '../filtros'
 import { COLOR_SERIE } from '../presentacion'
 import type { PuntoMensual } from '../types'
 
@@ -29,6 +29,9 @@ const vTooltip = Tooltip
 const comoTabla = ref(false)
 const maximo = computed(() => Math.max(0, ...props.puntos.map((p) => p.valor ?? 0)))
 const rotular = (p: PuntoMensual) => p.valor !== null && (props.puntos.length <= 4 || p.valor === maximo.value)
+// con todos los años puede haber muchos meses: el eje rotula solo algunos (ver etiquetasEje)
+const eje = computed(() => etiquetasEje(props.puntos.map((p) => p.mes)))
+const ejeEspaciado = computed(() => props.puntos.length > 12)
 const alto = (valor: number) => (maximo.value > 0 ? Math.max(2, (valor / maximo.value) * 82) : 2)
 </script>
 
@@ -45,7 +48,7 @@ const alto = (valor: number) => (maximo.value > 0 ? Math.max(2, (valor / maximo.
       <div class="mb-2 flex justify-end">
         <button
           type="button"
-          class="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-medium text-primary-700 hover:bg-primary-50"
+          class="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-medium text-primary-600 hover:bg-primary-50"
           :aria-pressed="comoTabla"
           @click="comoTabla = !comoTabla"
         >
@@ -92,8 +95,13 @@ const alto = (valor: number) => (maximo.value > 0 ? Math.max(2, (valor / maximo.
           </div>
         </div>
         <div class="mt-1.5 flex gap-2 px-1" aria-hidden="true">
-          <span v-for="p in puntos" :key="p.mes" class="min-w-0 flex-1 truncate text-center text-xs text-dark-500">
-            {{ etiquetaMes(p.mes) }}
+          <span
+            v-for="(p, i) in puntos"
+            :key="p.mes"
+            class="min-w-0 flex-1 text-xs text-dark-500"
+            :class="ejeEspaciado ? 'overflow-visible text-left whitespace-nowrap' : 'truncate text-center'"
+          >
+            {{ eje[i] }}
           </span>
         </div>
         <p v-if="puntos.some((p) => p.valor === null)" class="mt-2 text-[11px] text-dark-400">

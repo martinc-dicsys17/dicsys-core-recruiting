@@ -4,21 +4,23 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import {
-  cambiarAnio,
-  cambiarTipo,
+  claveArea,
   claveDePeriodo,
   etiquetaMes,
+  etiquetasEje,
   filtrosDesdeQuery,
   filtrosPorDefecto,
   formatoDias,
   formatoPorcentaje,
   hayFiltrosElegidos,
   opcionesAnio,
-  opcionesNumero,
+  opcionesArea,
+  opcionesParte,
+  parteDesdeValor,
   parametrosApi,
   queryDesdeFiltros,
   resumenFiltros,
-  vistaDesdeQuery,
+  valorParte,
 } from '../src/modules/recruiting/dashboard/filtros.ts'
 import {
   anchoBarra,
@@ -27,84 +29,131 @@ import {
   esMayorCaida,
   mensajeMayorCaida,
   notasCierre,
+  puntosIngresos,
+  serieCierre,
+  seriesConversion,
+  seriesVolumen,
   textoTransicion,
 } from '../src/modules/recruiting/dashboard/presentacion.ts'
 
 const HOY = new Date(2026, 10, 26) // 26 de noviembre de 2026
+const filtro = (mes, anio, area = '', seniority = '', trimestre = null) => ({ mes, trimestre, anio, area, seniority })
+const trimestral = (trimestre, anio, area = '', seniority = '') => filtro(null, anio, area, seniority, trimestre)
 
-test('sin período en la URL abre el mes actual, sin área ni seniority y en la vista operativa', () => {
-  assert.deepEqual(filtrosDesdeQuery({}, HOY), { tipo: 'mes', anio: 2026, numero: 11, area: '', seniority: '' })
-  assert.equal(vistaDesdeQuery({}), 'operativa')
+test('sin período en la URL abre el mes actual, sin área ni seniority', () => {
+  assert.deepEqual(filtrosDesdeQuery({}, HOY), filtro(11, 2026))
   assert.equal(hayFiltrosElegidos(filtrosPorDefecto(HOY), HOY), false)
 })
 
-test('lee un período concreto: mes, trimestre y año', () => {
-  assert.deepEqual(filtrosDesdeQuery({ periodo: '2025-03' }, HOY), { tipo: 'mes', anio: 2025, numero: 3, area: '', seniority: '' })
-  assert.deepEqual(filtrosDesdeQuery({ periodo: '2026-t4' }, HOY).numero, 4)
-  assert.equal(filtrosDesdeQuery({ periodo: '2026-T4' }, HOY).tipo, 'trimestre')
-  assert.deepEqual(filtrosDesdeQuery({ periodo: '2024' }, HOY), { tipo: 'anio', anio: 2024, numero: null, area: '', seniority: '' })
+test('mes y año con «Todos»: las cuatro combinaciones van y vuelven de la URL', () => {
+  const casos = [
+    ['2026-11', filtro(11, 2026)], // noviembre de 2026
+    ['2026', filtro(null, 2026)], // todo 2026
+    ['todos-11', filtro(11, null)], // todos los noviembres
+    ['todos', filtro(null, null)], // todo el historial
+  ]
+  for (const [periodo, esperado] of casos) {
+    assert.deepEqual(filtrosDesdeQuery({ periodo }, HOY), esperado, periodo)
+    assert.equal(claveDePeriodo(esperado), periodo)
+  }
+  assert.deepEqual(filtrosDesdeQuery({ periodo: 'TODOS-03' }, HOY), filtro(3, null))
+  assert.equal(hayFiltrosElegidos(filtro(null, null), HOY), true)
+})
+
+test('los cuatro trimestres van y vuelven de la URL, de un año o de todos', () => {
+  for (const n of [1, 2, 3, 4]) {
+    assert.deepEqual(filtrosDesdeQuery({ periodo: `2026-T${n}` }, HOY), trimestral(n, 2026), `2026-T${n}`)
+    assert.deepEqual(filtrosDesdeQuery({ periodo: `todos-t${n}` }, HOY), trimestral(n, null), `todos-t${n}`)
+    assert.equal(claveDePeriodo(trimestral(n, 2026)), `2026-T${n}`)
+    assert.equal(claveDePeriodo(trimestral(n, null)), `todos-T${n}`)
+  }
+  const compartida = trimestral(4, 2025, 'Administracion', 'Senior')
+  const query = queryDesdeFiltros(compartida)
+  assert.deepEqual(query, { periodo: '2025-T4', area: 'Administracion', seniority: 'Senior' })
+  assert.deepEqual(filtrosDesdeQuery(query, HOY), compartida)
+  assert.equal(parametrosApi(compartida), 'periodo=2025-T4&area=Administracion&seniority=Senior')
+  assert.equal(hayFiltrosElegidos(trimestral(4, 2026), HOY), true)
 })
 
 test('un período mal formado vuelve al mes actual', () => {
-  for (const periodo of ['2026-13', '2026-00', '2026-T5', 'noviembre', '1999', '']) {
+  for (const periodo of ['2026-13', '2026-00', '2026-T5', 'noviembre', '1999', '', 'todos-13', 'todo']) {
     assert.equal(claveDePeriodo(filtrosDesdeQuery({ periodo }, HOY)), '2026-11', periodo)
   }
 })
 
-test('la URL lleva siempre el período y el resto solo si se eligió; la API no recibe la vista', () => {
-  const filtros = { tipo: 'trimestre', anio: 2026, numero: 4, area: 'Operaciones / IT', seniority: 'Senior' }
-  assert.deepEqual(queryDesdeFiltros(filtros, 'gerencial'), {
-    periodo: '2026-T4',
+test('la URL lleva siempre el período y el resto solo si se eligió; la API recibe lo mismo', () => {
+  const filtros = filtro(11, null, 'Operaciones / IT', 'Semi Senior')
+  assert.deepEqual(queryDesdeFiltros(filtros), {
+    periodo: 'todos-11',
     area: 'Operaciones / IT',
-    seniority: 'Senior',
-    vista: 'gerencial',
+    seniority: 'Semi Senior',
   })
-  assert.deepEqual(queryDesdeFiltros(filtrosPorDefecto(HOY), 'operativa'), { periodo: '2026-11' })
-  assert.equal(parametrosApi(filtros), 'periodo=2026-T4&area=Operaciones+%2F+IT&seniority=Senior')
+  assert.deepEqual(queryDesdeFiltros(filtrosPorDefecto(HOY)), { periodo: '2026-11' })
+  // un enlace anterior con `vista` se ignora: no forma parte de los filtros
+  assert.deepEqual(queryDesdeFiltros(filtrosDesdeQuery({ periodo: '2026-11', vista: 'gerencial' }, HOY)), { periodo: '2026-11' })
+  assert.equal(parametrosApi(filtros), 'periodo=todos-11&area=Operaciones+%2F+IT&seniority=Semi+Senior')
   // ida y vuelta: lo que se comparte es lo que se ve
-  assert.deepEqual(filtrosDesdeQuery(queryDesdeFiltros(filtros, 'gerencial'), HOY), filtros)
-  assert.equal(vistaDesdeQuery(queryDesdeFiltros(filtros, 'gerencial')), 'gerencial')
+  assert.deepEqual(filtrosDesdeQuery(queryDesdeFiltros(filtros), HOY), filtros)
 })
 
-test('cambiar el tipo de período conserva el año y elige el mes o trimestre actual (o el último de un año pasado)', () => {
-  const noviembre = filtrosPorDefecto(HOY)
-  assert.equal(claveDePeriodo(cambiarTipo(noviembre, 'trimestre', HOY)), '2026-T4')
-  assert.equal(claveDePeriodo(cambiarTipo(noviembre, 'anio', HOY)), '2026')
-  const anio2025 = { ...noviembre, tipo: 'anio', anio: 2025, numero: null }
-  assert.equal(claveDePeriodo(cambiarTipo(anio2025, 'mes', HOY)), '2025-12')
-  assert.equal(claveDePeriodo(cambiarTipo(anio2025, 'trimestre', HOY)), '2025-T4')
+test('el combo «Mes o trimestre»: Todos los meses, los 12 meses siempre y los 4 trimestres', () => {
+  const [todos, meses, trimestres] = opcionesParte()
+  assert.deepEqual(todos.opciones, [{ valor: null, etiqueta: 'Todos los meses' }])
+  assert.equal(meses.opciones.length, 12)
+  assert.deepEqual(meses.opciones.at(-1), { valor: 'M12', etiqueta: 'Diciembre' })
+  assert.deepEqual(trimestres.opciones.map((o) => o.etiqueta), ['T1 (Ene a Mar)', 'T2 (Abr a Jun)', 'T3 (Jul a Sep)', 'T4 (Oct a Dic)'])
+  // el valor del combo y los filtros: mes y trimestre son excluyentes
+  assert.equal(valorParte(filtro(11, 2026)), 'M11')
+  assert.equal(valorParte(trimestral(3, 2026)), 'T3')
+  assert.equal(valorParte(filtro(null, 2026)), null)
+  assert.deepEqual(parteDesdeValor('T2'), { mes: null, trimestre: 2 })
+  assert.deepEqual(parteDesdeValor('M7'), { mes: 7, trimestre: null })
+  assert.deepEqual(parteDesdeValor(null), { mes: null, trimestre: null })
 })
 
-test('al volver al año en curso, un mes que todavía no llegó pasa al actual', () => {
-  const diciembre2025 = { tipo: 'mes', anio: 2025, numero: 12, area: 'X', seniority: '' }
-  assert.equal(claveDePeriodo(cambiarAnio(diciembre2025, 2026, HOY)), '2026-11')
-  assert.equal(cambiarAnio(diciembre2025, 2026, HOY).area, 'X')
-  assert.equal(claveDePeriodo(cambiarAnio({ ...diciembre2025, numero: 3 }, 2026, HOY)), '2026-03')
+test('el combo de año ofrece «Todos los años», los años con datos, el actual y el elegido', () => {
+  assert.deepEqual(
+    opcionesAnio([2021, 2022, 2023, 2024, 2025, 2026], 2026, HOY).map((o) => o.etiqueta),
+    ['Todos los años', '2026', '2025', '2024', '2023', '2022', '2021'],
+  )
+  assert.deepEqual(opcionesAnio([2024, 2025, 2026], 2019, HOY).map((o) => o.valor), [null, 2026, 2025, 2024, 2019])
+  assert.deepEqual(opcionesAnio([], null, HOY).map((o) => o.valor), [null, 2026])
 })
 
-test('opciones de mes, trimestre y año', () => {
-  assert.equal(opcionesNumero('mes', 2026, HOY).length, 11)
-  assert.equal(opcionesNumero('mes', 2025, HOY).at(-1).etiqueta, 'Diciembre')
-  assert.deepEqual(opcionesNumero('trimestre', 2026, HOY).map((o) => o.etiqueta), [
-    '1.º trimestre',
-    '2.º trimestre',
-    '3.º trimestre',
-    '4.º trimestre',
-  ])
-  assert.deepEqual(opcionesNumero('anio', 2026, HOY), [])
-  // un enlace compartido con diciembre del año en curso: el combo lo muestra igual
-  assert.equal(opcionesNumero('mes', 2026, HOY, 12).at(-1).etiqueta, 'Diciembre')
-  assert.equal(opcionesNumero('mes', 2026, HOY, 3).length, 11)
-  assert.deepEqual(opcionesAnio([2024, 2025, 2026], 2022, HOY), [2026, 2025, 2024, 2022])
+test('combo de área: «Todas las áreas» primero y un enlace con otra escritura no repite el área', () => {
+  const areas = ['Administracion', 'Operaciones / IT']
+  assert.equal(claveArea('  Administración  '), 'administracion')
+  assert.deepEqual(opcionesArea(areas, '').opciones.map((o) => o.etiqueta), ['Todas las áreas', ...areas])
+  assert.equal(opcionesArea(areas, '').valor, '')
+  const variante = opcionesArea(areas, 'operaciones  / it')
+  assert.equal(variante.opciones.length, 3)
+  assert.equal(variante.valor, 'Operaciones / IT')
+  // un área que no está (sin búsquedas visibles) se muestra igual para que el enlace se entienda
+  const ajena = opcionesArea(areas, 'Comercial')
+  assert.deepEqual(ajena.opciones.map((o) => o.valor), ['', 'Comercial', ...areas])
+  assert.equal(ajena.valor, 'Comercial')
+  assert.deepEqual(opcionesArea([], '').opciones, [{ valor: '', etiqueta: 'Todas las áreas' }])
 })
 
 test('sin datos no es cero: null se muestra «Sin datos» y 0 como 0', () => {
   assert.equal(formatoPorcentaje(null), 'Sin datos')
-  assert.equal(formatoPorcentaje(0), '0 %')
+  assert.equal(formatoPorcentaje(0), '0,0 %')
+  assert.equal(formatoPorcentaje(80), '80,0 %')
   assert.equal(formatoPorcentaje(66.7), '66,7 %')
   assert.equal(formatoDias(null), 'Sin datos')
-  assert.equal(formatoDias(30.5), '30,5 días')
+  // tiempos en días enteros
+  assert.equal(formatoDias(30.5), '31 días')
+  assert.equal(formatoDias(12.4), '12 días')
+  assert.equal(formatoDias(0.6), '1 día')
   assert.equal(formatoDias(1), '1 día')
+})
+
+test('el eje rotula con el año cuando el período abarca varios años', () => {
+  assert.deepEqual(etiquetasEje(['2026-10', '2026-11']), ['Oct', 'Nov'])
+  assert.deepEqual(etiquetasEje(['2024-11', '2025-11', '2026-11']), ['Nov 2024', 'Nov 2025', 'Nov 2026'])
+  const historial = ['2025-11', '2025-12', ...Array.from({ length: 11 }, (_, i) => `2026-${String(i + 1).padStart(2, '0')}`)]
+  const eje = etiquetasEje(historial)
+  assert.deepEqual([eje[0], eje[1], eje[2], eje[3]], ['Nov 2025', '', 'Ene 2026', ''])
 })
 
 test('etiquetas de mes y resumen de los filtros aplicados', () => {
@@ -112,6 +161,7 @@ test('etiquetas de mes y resumen de los filtros aplicados', () => {
   assert.equal(etiquetaMes('2026-11', true), 'Noviembre de 2026')
   assert.equal(resumenFiltros('Noviembre de 2026', null, null), 'Noviembre de 2026 · Todas las áreas · Todos los seniorities')
   assert.equal(resumenFiltros('Año 2026', 'Administracion', 'Senior'), 'Año 2026 · Administracion · Seniority Senior')
+  assert.equal(resumenFiltros('Todo el historial', null, null), 'Todo el historial · Todas las áreas · Todos los seniorities')
 })
 
 const etapa = (clave, nombre, cantidad, extra = {}) => ({
@@ -175,8 +225,35 @@ test('detalles de cancelación, postulaciones y notas del cierre', () => {
     detallePostulaciones(
       datos({ embudo: { postulaciones: 4, etapas: [etapa('ingresos', 'Ingresos', 1, { porcentaje_del_inicio: 25 })] } }),
     ),
-    '1 llegó a Ingreso (25 %)',
+    '1 llegó a Ingreso (25,0 %)',
   )
   assert.deepEqual(notasCierre(datos({})), [])
   assert.equal(notasCierre(datos({ tiempo_cierre: { ganadas_sin_registro_de_cierre: 2 } })).length, 1)
+})
+
+const mes = (m, postulados, entrevistas, ofertas, ingresos) => ({ mes: m, postulados, entrevistas, ofertas, ingresos })
+
+test('evolución del embudo: tasas de paso por mes y «Sin datos» sin base (nunca 0 inventado)', () => {
+  const datos = {
+    embudo: { evolucion: [mes('2026-10', 10, 8, 4, 2), mes('2026-11', 3, 0, 0, 0), mes('2026-12', 0, 0, 0, 0)] },
+  }
+  const { meses, series } = seriesConversion(datos)
+  assert.deepEqual(meses, ['2026-10', '2026-11', '2026-12'])
+  assert.deepEqual(series.map((s) => s.nombre), ['Postulados → Entrevistas', 'Entrevistas → Ofertas', 'Ofertas → Ingresos'])
+  assert.deepEqual(series[0].valores, [80, 0, null])
+  assert.deepEqual(series[1].valores, [50, null, null])
+  assert.deepEqual(series[2].valores, [50, null, null])
+})
+
+test('evolución del cierre, volumen e ingresos por mes', () => {
+  const cierre = serieCierre({ tiempo_cierre: { evolucion: [{ mes: '2026-10', promedio_dias: 12.5 }, { mes: '2026-11', promedio_dias: null }] } })
+  assert.deepEqual(cierre.series[0].valores, [12.5, null])
+  const gerencial = {
+    volumen: [{ mes: '2026-10', abiertas: 5, cerradas: 2, canceladas: 1 }],
+    ingresos: [{ mes: '2026-10', ingresos: 3 }],
+  }
+  const volumen = seriesVolumen(gerencial)
+  assert.deepEqual(volumen.series.map((s) => s.valores), [[5], [2], [1]])
+  assert.equal(volumen.series[2].nombre, 'Canceladas (mes de apertura)')
+  assert.deepEqual(puntosIngresos(gerencial), [{ mes: '2026-10', valor: 3, detalle: ['Octubre de 2026: 3 ingresos'] }])
 })

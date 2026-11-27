@@ -79,7 +79,18 @@ export interface ExternoDisponible {
   email: string
 }
 
-/** Valores del formulario de edición (solo Descripción y Skills deseadas se guardan; el resto se muestra bloqueado). */
+/**
+ * Cuerpo de la edición (PUT /oportunidades/{id}): un área vacía o sin cambios no modifica la guardada; el estado viaja
+ * solo si cambió.
+ */
+export interface CambiosBusqueda {
+  skills_deseadas: string[]
+  descripcion: string | null
+  area: string
+  estado?: string
+}
+
+/** Valores del formulario de edición (se guardan Área, Estado, Descripción y Skills deseadas; el resto es de lectura). */
 export interface FormularioBusqueda {
   titulo: string
   puesto: string

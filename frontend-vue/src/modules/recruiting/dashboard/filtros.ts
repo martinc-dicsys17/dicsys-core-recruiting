@@ -1,11 +1,12 @@
-import type { FiltrosDashboard, TipoPeriodo, Vista } from './types'
+import type { FiltrosDashboard } from './types'
 
 /**
  * Reglas puras del Dashboard de Recruiting: filtros ↔ URL (para compartir una consulta), opciones de período y
  * formatos para mostrar. Sin dependencias del navegador, para probarlas con `node --test`.
  *
- * En la URL: `periodo` (2026-11, 2026-T4 o 2026, el mismo formato que la API), `area`, `seniority` y `vista`
- * (`gerencial`; sin ella, la operativa).
+ * En la URL: `periodo` (el mismo formato que la API: 2026-11 un mes, 2026-T4 un trimestre, 2026 todos los meses del
+ * año, y con `todos` en lugar del año, todos los años: todos-11, todos-T4 o todos, el historial completo), `area` y
+ * `seniority`.
  */
 
 type Query = Record<string, unknown>
@@ -25,42 +26,36 @@ export const MESES = [
   'Diciembre',
 ] as const
 
-export const TIPOS_PERIODO: { valor: TipoPeriodo; etiqueta: string }[] = [
-  { valor: 'mes', etiqueta: 'Mes' },
-  { valor: 'trimestre', etiqueta: 'Trimestre' },
-  { valor: 'anio', etiqueta: 'Año' },
-]
+export const TODOS_LOS_MESES = 'Todos los meses'
+export const TODOS_LOS_ANIOS = 'Todos los años'
 
 const ANIO_MINIMO = 2000
 const ANIO_MAXIMO = 2100
-const PATRON_PERIODO = /^(\d{4})(?:-(\d{2})|-T([1-4]))?$/
+const PATRON_PERIODO = /^(\d{4}|TODOS)(?:-(\d{2})|-T([1-4]))?$/
 
 function texto(valor: unknown): string {
   const primero = Array.isArray(valor) ? valor[0] : valor
   return typeof primero === 'string' ? primero.replace(/\s+/g, ' ').trim() : ''
 }
 
-const trimestreDe = (mes: number) => Math.floor((mes - 1) / 3) + 1
-
 /** El mes actual: el período con el que abre el dashboard. */
 export function filtrosPorDefecto(hoy: Date): FiltrosDashboard {
-  return { tipo: 'mes', anio: hoy.getFullYear(), numero: hoy.getMonth() + 1, area: '', seniority: '' }
+  return { mes: hoy.getMonth() + 1, trimestre: null, anio: hoy.getFullYear(), area: '', seniority: '' }
 }
 
 /** Lee `periodo` de la URL; uno ausente o mal formado vuelve al mes actual. */
-export function periodoDesdeTexto(valor: string, hoy: Date): Pick<FiltrosDashboard, 'tipo' | 'anio' | 'numero'> {
+type Periodo = Pick<FiltrosDashboard, 'mes' | 'trimestre' | 'anio'>
+
+export function periodoDesdeTexto(valor: string, hoy: Date): Periodo {
   const coincidencia = PATRON_PERIODO.exec(valor.toUpperCase())
-  const anio = coincidencia ? Number(coincidencia[1]) : 0
-  if (!coincidencia || anio < ANIO_MINIMO || anio > ANIO_MAXIMO) {
-    const { tipo, anio: actual, numero } = filtrosPorDefecto(hoy)
-    return { tipo, anio: actual, numero }
+  const anio = coincidencia && coincidencia[1] !== 'TODOS' ? Number(coincidencia[1]) : null
+  const mes = coincidencia?.[2] ? Number(coincidencia[2]) : null
+  const trimestre = coincidencia?.[3] ? Number(coincidencia[3]) : null
+  if (!coincidencia || (anio !== null && (anio < ANIO_MINIMO || anio > ANIO_MAXIMO)) || (mes !== null && (mes < 1 || mes > 12))) {
+    const { mes: actual, anio: esteAnio } = filtrosPorDefecto(hoy)
+    return { mes: actual, trimestre: null, anio: esteAnio }
   }
-  if (coincidencia[2]) {
-    const mes = Number(coincidencia[2])
-    return mes >= 1 && mes <= 12 ? { tipo: 'mes', anio, numero: mes } : periodoDesdeTexto('', hoy)
-  }
-  if (coincidencia[3]) return { tipo: 'trimestre', anio, numero: Number(coincidencia[3]) }
-  return { tipo: 'anio', anio, numero: null }
+  return { mes, trimestre, anio }
 }
 
 export function filtrosDesdeQuery(query: Query, hoy: Date): FiltrosDashboard {
@@ -71,76 +66,90 @@ export function filtrosDesdeQuery(query: Query, hoy: Date): FiltrosDashboard {
   }
 }
 
-export function vistaDesdeQuery(query: Query): Vista {
-  return texto(query.vista) === 'gerencial' ? 'gerencial' : 'operativa'
-}
-
-/** Clave del período en el formato de la API y de la URL: 2026-11, 2026-T4 o 2026. */
-export function claveDePeriodo(f: Pick<FiltrosDashboard, 'tipo' | 'anio' | 'numero'>): string {
-  const anio = String(f.anio).padStart(4, '0')
-  if (f.tipo === 'mes') return `${anio}-${String(f.numero ?? 1).padStart(2, '0')}`
-  if (f.tipo === 'trimestre') return `${anio}-T${f.numero ?? 1}`
-  return anio
+/** Clave del período en el formato de la API y de la URL: 2026-11, 2026-T4, 2026, todos-11, todos-T4 o todos. */
+export function claveDePeriodo(f: Periodo): string {
+  const anio = f.anio === null ? 'todos' : String(f.anio).padStart(4, '0')
+  if (f.mes !== null) return `${anio}-${String(f.mes).padStart(2, '0')}`
+  return f.trimestre !== null ? `${anio}-T${f.trimestre}` : anio
 }
 
 /** Query de la URL: el período siempre (así el enlace muestra lo mismo otro día) y el resto solo si se eligió. */
-export function queryDesdeFiltros(f: FiltrosDashboard, vista: Vista): Record<string, string> {
+export function queryDesdeFiltros(f: FiltrosDashboard): Record<string, string> {
   const query: Record<string, string> = { periodo: claveDePeriodo(f) }
   if (f.area) query.area = f.area
   if (f.seniority) query.seniority = f.seniority
-  if (vista === 'gerencial') query.vista = 'gerencial'
   return query
 }
 
-/** Parámetros de la API (`vista` es solo de la pantalla). */
+/** Parámetros de la API: los mismos que la URL. */
 export function parametrosApi(f: FiltrosDashboard): string {
-  return new URLSearchParams(queryDesdeFiltros(f, 'operativa')).toString()
+  return new URLSearchParams(queryDesdeFiltros(f)).toString()
+}
+
+/** Valor del combo «Mes o trimestre»: null (todos los meses), M1 a M12 o T1 a T4. */
+export type ValorParte = string | null
+
+export function valorParte(f: Pick<FiltrosDashboard, 'mes' | 'trimestre'>): ValorParte {
+  if (f.mes !== null) return `M${f.mes}`
+  return f.trimestre !== null ? `T${f.trimestre}` : null
+}
+
+export function parteDesdeValor(valor: ValorParte): Pick<FiltrosDashboard, 'mes' | 'trimestre'> {
+  const numero = Number(valor?.slice(1))
+  if (valor?.startsWith('M')) return { mes: numero, trimestre: null }
+  if (valor?.startsWith('T')) return { mes: null, trimestre: numero }
+  return { mes: null, trimestre: null }
+}
+
+const MESES_TRIMESTRE = ['Ene a Mar', 'Abr a Jun', 'Jul a Sep', 'Oct a Dic'] as const
+
+/**
+ * Opciones del combo, en grupos: «Todos los meses», los 12 meses del calendario siempre (tengan o no datos) y los
+ * cuatro trimestres. Se combinan con el combo de año (un año o todos).
+ */
+export function opcionesParte(): { grupo: string; opciones: { valor: ValorParte; etiqueta: string }[] }[] {
+  return [
+    { grupo: 'Período completo', opciones: [{ valor: null, etiqueta: TODOS_LOS_MESES }] },
+    { grupo: 'Meses', opciones: MESES.map((nombre, i) => ({ valor: `M${i + 1}`, etiqueta: nombre })) },
+    {
+      grupo: 'Trimestres',
+      opciones: MESES_TRIMESTRE.map((meses, i) => ({ valor: `T${i + 1}`, etiqueta: `T${i + 1} (${meses})` })),
+    },
+  ]
 }
 
 /**
- * Al cambiar el tipo de período se conserva el año: en el año en curso se elige el mes o trimestre actual; en uno
- * pasado, el último (el que tiene el período completo).
+ * Años para elegir: los que tienen datos (el backend manda del primero al actual), el actual y el elegido, del más
+ * reciente al más antiguo, después de «Todos los años» (null).
  */
-export function cambiarTipo(f: FiltrosDashboard, tipo: TipoPeriodo, hoy: Date): FiltrosDashboard {
-  const enCurso = f.anio === hoy.getFullYear()
-  const numero =
-    tipo === 'mes' ? (enCurso ? hoy.getMonth() + 1 : 12) : tipo === 'trimestre' ? (enCurso ? trimestreDe(hoy.getMonth() + 1) : 4) : null
-  return { ...f, tipo, numero }
+export function opcionesAnio(conDatos: number[], elegido: number | null, hoy: Date): { valor: number | null; etiqueta: string }[] {
+  const anios = [...new Set([...conDatos, hoy.getFullYear(), ...(elegido === null ? [] : [elegido])])].sort((a, b) => b - a)
+  return [{ valor: null, etiqueta: TODOS_LOS_ANIOS }, ...anios.map((a) => ({ valor: a, etiqueta: String(a) }))]
 }
 
-/** Al cambiar el año, un mes o trimestre que en ese año todavía no llegó pasa al actual. */
-export function cambiarAnio(f: FiltrosDashboard, anio: number, hoy: Date): FiltrosDashboard {
-  const maximo = maximoNumero(f.tipo, anio, hoy)
-  return { ...f, anio, numero: f.numero === null ? null : Math.min(f.numero, maximo ?? f.numero) }
-}
+const SIN_TILDE: Record<string, string> = { á: 'a', é: 'e', í: 'i', ó: 'o', ú: 'u', ü: 'u' }
 
-function maximoNumero(tipo: TipoPeriodo, anio: number, hoy: Date): number | null {
-  if (tipo === 'anio') return null
-  const total = tipo === 'mes' ? 12 : 4
-  if (anio !== hoy.getFullYear()) return total
-  return tipo === 'mes' ? hoy.getMonth() + 1 : trimestreDe(hoy.getMonth() + 1)
+/** Clave de un área, como la compara el backend: sin espacios de más, mayúsculas ni tildes (es texto libre). */
+export function claveArea(area: string): string {
+  return area
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase()
+    .replace(/[áéíóúü]/g, (letra) => SIN_TILDE[letra] ?? letra)
 }
 
 /**
- * Meses o trimestres que se pueden elegir en ese año (en el año en curso, hasta el actual). Incluye siempre el elegido:
- * un enlace compartido con un mes que todavía no llegó se ve igual en el combo.
+ * Opciones del combo de área: «Todas las áreas» primero y las del backend. La elegida (de un enlace compartido) se
+ * agrega solo si no coincide con ninguna, para no repetir un área escrita distinto. `valor` es la opción que la
+ * representa en el combo.
  */
-export function opcionesNumero(
-  tipo: TipoPeriodo,
-  anio: number,
-  hoy: Date,
-  elegido: number | null = null,
-): { valor: number; etiqueta: string }[] {
-  const maximo = Math.max(maximoNumero(tipo, anio, hoy) ?? 0, tipo === 'anio' ? 0 : (elegido ?? 0))
-  return Array.from({ length: maximo }, (_, i) => ({
-    valor: i + 1,
-    etiqueta: tipo === 'mes' ? MESES[i]! : `${i + 1}.º trimestre`,
-  }))
-}
-
-/** Años para elegir: los que tienen datos, el actual y el elegido, del más reciente al más antiguo. */
-export function opcionesAnio(conDatos: number[], elegido: number, hoy: Date): number[] {
-  return [...new Set([...conDatos, elegido, hoy.getFullYear()])].sort((a, b) => b - a)
+export function opcionesArea(areas: string[], elegida: string): { opciones: { valor: string; etiqueta: string }[]; valor: string } {
+  const existente = elegida ? areas.find((a) => claveArea(a) === claveArea(elegida)) : undefined
+  const lista = elegida && !existente ? [elegida, ...areas] : areas
+  return {
+    opciones: [{ valor: '', etiqueta: 'Todas las áreas' }, ...lista.map((a) => ({ valor: a, etiqueta: a }))],
+    valor: existente ?? elegida,
+  }
 }
 
 export function hayFiltrosElegidos(f: FiltrosDashboard, hoy: Date): boolean {
@@ -150,6 +159,7 @@ export function hayFiltrosElegidos(f: FiltrosDashboard, hoy: Date): boolean {
 // ---- formatos ----------------------------------------------------------------------------------------------------
 
 const DECIMAL = new Intl.NumberFormat('es-AR', { maximumFractionDigits: 1 })
+const UN_DECIMAL = new Intl.NumberFormat('es-AR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
 const ENTERO = new Intl.NumberFormat('es-AR', { maximumFractionDigits: 0 })
 
 export const SIN_DATOS = 'Sin datos'
@@ -158,14 +168,16 @@ export function formatoNumero(valor: number): string {
   return Number.isInteger(valor) ? ENTERO.format(valor) : DECIMAL.format(valor)
 }
 
-/** 30,5 % ; null es «Sin datos» (no hay base para el porcentaje), que no es lo mismo que 0 %. */
+/** 30,5 % (siempre un decimal); null es «Sin datos» (no hay base para el porcentaje), que no es lo mismo que 0,0 %. */
 export function formatoPorcentaje(valor: number | null): string {
-  return valor === null ? SIN_DATOS : `${DECIMAL.format(valor)} %`
+  return valor === null ? SIN_DATOS : `${UN_DECIMAL.format(valor)} %`
 }
 
+/** Días enteros (el promedio se redondea para mostrar). */
 export function formatoDias(valor: number | null): string {
   if (valor === null) return SIN_DATOS
-  return `${DECIMAL.format(valor)} ${valor === 1 ? 'día' : 'días'}`
+  const dias = Math.round(valor)
+  return `${ENTERO.format(dias)} ${dias === 1 ? 'día' : 'días'}`
 }
 
 export function plural(cantidad: number, singular: string, varios: string): string {
@@ -177,6 +189,18 @@ export function etiquetaMes(mes: string, larga = false): string {
   const [anio, numero] = mes.split('-')
   const nombre = MESES[Number(numero) - 1] ?? mes
   return larga ? `${nombre} de ${anio}` : nombre.slice(0, 3)
+}
+
+/**
+ * Etiquetas del eje de un gráfico mensual. Un solo año: «Nov». Varios años (todos los años): «Nov 2025»; si son más
+ * de 12 meses, solo se rotula el primero y cada enero («Ene 2026»), para que entren.
+ */
+export function etiquetasEje(meses: string[]): string[] {
+  const variosAnios = new Set(meses.map((m) => m.slice(0, 4))).size > 1
+  if (!variosAnios) return meses.map((m) => etiquetaMes(m))
+  return meses.map((m, i) =>
+    meses.length <= 12 || i === 0 || m.endsWith('-01') ? `${etiquetaMes(m)} ${m.slice(0, 4)}` : '',
+  )
 }
 
 /** Lo que se está mirando, en una línea: «Noviembre de 2026 · Todas las áreas · Todos los seniorities». */

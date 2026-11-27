@@ -13,6 +13,7 @@ import type { FormularioBusqueda } from './types'
 
 const toast = useToast()
 const LISTADO = '/recruiting/oportunidades'
+const AREA_POR_DEFECTO = 'Operaciones / IT'
 
 // Valores iniciales de una búsqueda nueva (los de la pantalla anterior); los demás campos arrancan vacíos.
 const form = reactive<FormularioBusqueda>({
@@ -20,6 +21,8 @@ const form = reactive<FormularioBusqueda>({
   tipo: 'Efectiva',
   puesto: '',
   cliente: '',
+  // el área por defecto queda a la vista y se puede cambiar
+  area: AREA_POR_DEFECTO,
   hm: '',
   reclutador: '',
   vacantes: 1,
@@ -196,7 +199,7 @@ const CLASE_SECCION = 'mb-4 flex items-center gap-2 border-b border-dark-100 pb-
             </div>
 
             <div>
-              <label for="cliente" :class="CLASE_ETIQUETA">Cliente / Área *</label>
+              <label for="cliente" :class="CLASE_ETIQUETA">Cliente *</label>
               <input
                 id="cliente"
                 v-model="form.cliente"
@@ -216,6 +219,20 @@ const CLASE_SECCION = 'mb-4 flex items-center gap-2 border-b border-dark-100 pb-
                 <option value="Naranja X"></option>
                 <option value="Prisma Medios"></option>
               </datalist>
+            </div>
+
+            <div>
+              <label for="area" :class="CLASE_ETIQUETA">Área / Negocio</label>
+              <input
+                id="area"
+                v-model="form.area"
+                type="text"
+                maxlength="150"
+                placeholder="Ej: Datos & Analytics, Administracion..."
+                data-testid="area"
+                :class="CLASE_CAMPO"
+              />
+              <p class="mt-1 text-[11px] text-dark-400">Si queda vacía, se guarda «{{ AREA_POR_DEFECTO }}».</p>
             </div>
 
             <div>

@@ -60,8 +60,9 @@ class RecruitingDashboard(BaseModel):
 # una métrica con `disponible` en false no se puede calcular con el modelo de datos actual.
 # ---------------------------------------------------------------------------
 
-# Período: AAAA-MM (mes), AAAA-T1 a AAAA-T4 (trimestre) o AAAA (año)
-PATRON_PERIODO = re.compile(r"^(?P<anio>\d{4})(?:-(?P<mes>\d{2})|-T(?P<trimestre>[1-4]))?$")
+# Período: AAAA-MM (mes), AAAA-T1 a AAAA-T4 (trimestre) o AAAA (año). El año puede ser TODOS (todos los años):
+# TODOS-11 son todos los noviembres y TODOS solo, todo el historial
+PATRON_PERIODO = re.compile(r"^(?P<anio>\d{4}|TODOS)(?:-(?P<mes>\d{2})|-T(?P<trimestre>[1-4]))?$")
 ANIO_MINIMO_PERIODO = 2000
 ANIO_MAXIMO_PERIODO = 2100
 
@@ -70,9 +71,14 @@ class RecruitingMetricasFiltros(BaseModel):
     """Filtros de la consulta (query). Sin período, el mes actual; sin área ni seniority, todos."""
 
     periodo: Optional[str] = Field(
-        None, max_length=7, description="AAAA-MM (mes), AAAA-T1 a AAAA-T4 (trimestre) o AAAA (año)"
+        None,
+        max_length=8,
+        description="AAAA-MM (mes), AAAA (año), todos-MM (ese mes de todos los años), todos (todo el historial) o "
+        "AAAA-T1 a AAAA-T4 (trimestre)",
     )
-    area: Optional[str] = Field(None, max_length=150, description="Área de la búsqueda, tal como figura en los datos")
+    area: Optional[str] = Field(
+        None, max_length=150, description="Área de la búsqueda (sin distinguir espacios, mayúsculas ni tildes)"
+    )
     seniority: Optional[str] = Field(None, max_length=50, description="Seniority de la búsqueda, tal como figura")
 
     @field_validator("periodo")
@@ -82,12 +88,13 @@ class RecruitingMetricasFiltros(BaseModel):
         if not valor:
             return None
         coincidencia = PATRON_PERIODO.match(valor)
-        anio = int(coincidencia["anio"]) if coincidencia else 0
+        todos = bool(coincidencia) and coincidencia["anio"] == "TODOS"
+        anio = ANIO_MINIMO_PERIODO if todos else int(coincidencia["anio"]) if coincidencia else 0
         mes = int(coincidencia["mes"]) if coincidencia and coincidencia["mes"] else 1
         if not coincidencia or not ANIO_MINIMO_PERIODO <= anio <= ANIO_MAXIMO_PERIODO or not 1 <= mes <= 12:
             raise ValueError(
-                f"usá AAAA-MM (mes), AAAA-T1 a AAAA-T4 (trimestre) o AAAA (año), entre {ANIO_MINIMO_PERIODO} y "
-                f"{ANIO_MAXIMO_PERIODO}"
+                f"usá AAAA-MM (mes), AAAA (año), todos-MM (un mes de todos los años), todos (todo el historial) o "
+                f"AAAA-T1 a AAAA-T4 (trimestre), con años entre {ANIO_MINIMO_PERIODO} y {ANIO_MAXIMO_PERIODO}"
             )
         return valor
 
@@ -98,13 +105,18 @@ class RecruitingMetricasFiltros(BaseModel):
 
 
 class RMPeriodo(BaseModel):
-    clave: str = Field(..., description="Período consultado en el formato de la query (2026-11, 2026-T4, 2026)")
-    tipo: Literal["mes", "trimestre", "anio"]
-    anio: int
-    numero: Optional[int] = Field(None, description="Mes (1 a 12) o trimestre (1 a 4); None para el año")
-    etiqueta: str = Field(..., description="Para mostrar: «Noviembre de 2026», «4.º trimestre de 2026», «Año 2026»")
-    desde: date
-    hasta: date = Field(..., description="Último día del período, inclusive")
+    clave: str = Field(
+        ..., description="Período consultado en el formato de la query (2026-11, 2026, todos-11, todos, 2026-T4)"
+    )
+    tipo: Literal["mes", "trimestre", "anio"] = Field(..., description="anio: todos los meses (del año o de todos)")
+    anio: Optional[int] = Field(None, description="None: todos los años")
+    numero: Optional[int] = Field(None, description="Mes (1 a 12) o trimestre (1 a 4); None para todos los meses")
+    etiqueta: str = Field(
+        ...,
+        description="Para mostrar: «Noviembre de 2026», «Año 2026», «Noviembre de todos los años», «Todo el historial»",
+    )
+    desde: Optional[date] = Field(None, description="Primer día del período; None con todos los años")
+    hasta: Optional[date] = Field(None, description="Último día del período, inclusive; None con todos los años")
 
 
 class RMFiltrosAplicados(BaseModel):
@@ -114,11 +126,15 @@ class RMFiltrosAplicados(BaseModel):
 
 
 class RMOpciones(BaseModel):
-    """Valores existentes en las búsquedas que ve el usuario (no son catálogos fijos)."""
+    """Áreas (departamentos de Nómina de la empresa activa), seniorities del catálogo y años con datos."""
 
-    areas: List[str]
-    seniorities: List[str]
-    anios: List[int] = Field(..., description="Años con datos, hasta el actual")
+    areas: List[str] = Field(
+        ..., description="nomina_departamentos de la empresa activa, sin repetir; no dependen del período ni alcance"
+    )
+    seniorities: List[str] = Field(
+        ..., description="Catálogo recruiting_niveles_seniority, en su orden (la búsqueda guarda el nombre)"
+    )
+    anios: List[int] = Field(..., description="Años con datos, del primero al actual")
 
 
 class RMCierreMes(BaseModel):
@@ -207,6 +223,27 @@ class RMCancelacion(BaseModel):
     criterio: str
 
 
+class RMVolumenMes(BaseModel):
+    mes: str = Field(..., description="AAAA-MM")
+    abiertas: int = Field(..., description="Búsquedas abiertas (fecha de apertura) en el mes")
+    cerradas: int = Field(..., description="Búsquedas cerradas con éxito (primer pase a Ingreso) en el mes")
+    canceladas: int = Field(..., description="Búsquedas abiertas en el mes que hoy están Canceladas (mes de apertura)")
+
+
+class RMIngresosMes(BaseModel):
+    mes: str = Field(..., description="AAAA-MM")
+    ingresos: int = Field(..., description="Personas que pasaron a Ingreso en el mes (una vez por postulación)")
+
+
+class RMGerencial(BaseModel):
+    """Series por mes de la sección Gerencial (la evolución del cierre y del embudo vienen en sus propias métricas)."""
+
+    volumen: List[RMVolumenMes]
+    ingresos: List[RMIngresosMes]
+    criterio_volumen: str
+    criterio_ingresos: str
+
+
 class RecruitingMetricas(BaseModel):
     """Respuesta de GET /recruiting/dashboard/metricas."""
 
@@ -216,6 +253,9 @@ class RecruitingMetricas(BaseModel):
     embudo: RMEmbudo
     aceptacion_ofertas: RMAceptacionOfertas
     cancelacion: RMCancelacion
+    gerencial: Optional[RMGerencial] = Field(
+        None, description="Volumen de búsquedas e ingresos por mes: solo para el rol Administrador (Manager Dashboard)"
+    )
     notas: List[str]
 
 
