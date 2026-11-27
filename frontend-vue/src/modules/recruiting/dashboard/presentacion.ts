@@ -1,4 +1,5 @@
 import { etiquetaMes, formatoDias, formatoNumero, formatoPorcentaje, plural } from './filtros.ts'
+import { COLOR } from './paleta.ts'
 import type { Embudo, EtapaEmbudo, Gerencial, MetricasDashboard, PuntoMensual, SerieLinea } from './types'
 
 /**
@@ -6,10 +7,18 @@ import type { Embudo, EtapaEmbudo, Gerencial, MetricasDashboard, PuntoMensual, S
  * recalcula ninguna métrica, solo se presenta.
  */
 
-/** Gama ordinal de las etapas del embudo (primary 300 → 900, validada: una tinta, luminosidad monótona). */
-export const COLORES_EMBUDO = ['#47a3f3', '#0967d2', '#03449e', '#002159'] as const
-/** Serie única de los gráficos mensuales (primary 500). */
-export const COLOR_SERIE = '#0967d2'
+/**
+ * Color de cada etapa del embudo, el mismo en todos los gráficos (paleta.ts): Postulados azul, Entrevistas celeste,
+ * Ofertas violeta e Ingresos verde. Validado para daltonismo en este orden.
+ */
+export const COLOR_ETAPA = {
+  postulados: COLOR.marca,
+  entrevistas: COLOR.celeste,
+  ofertas: COLOR.violeta,
+  ingresos: COLOR.verde,
+} as const
+/** Serie única por defecto de los gráficos mensuales (azul de marca). */
+export const COLOR_SERIE = COLOR.marca
 
 /** Ancho de una barra en % del máximo; una cantidad positiva nunca queda invisible. */
 export function anchoBarra(cantidad: number, maximo: number): number {
@@ -98,9 +107,10 @@ export function detallePostulaciones(datos: MetricasDashboard): string {
 
 // ---- secciones del rol Administrador (Manager Dashboard) ------------------------------------------------------------------------
 
-/** Colores de las series (gama primary y, para las cancelaciones, el naranja de alertas: tiene significado). */
-export const COLORES_VOLUMEN = { abiertas: '#47a3f3', cerradas: '#0552b5', canceladas: '#fb8c00' } as const
-export const COLORES_CONVERSION = ['#47a3f3', '#0967d2', '#01337d'] as const
+/** Abiertas azul, Cerradas verde (como Ingresos) y Canceladas naranja (el color de las alertas). */
+export const COLORES_VOLUMEN = { abiertas: COLOR.marca, cerradas: COLOR.verde, canceladas: COLOR.naranja } as const
+/** Cada tasa de paso lleva el color de la etapa a la que se llega. */
+export const COLORES_CONVERSION = [COLOR.celeste, COLOR.violeta, COLOR.verde] as const
 
 /** Porcentaje con un decimal; null si no hay base (no es 0). */
 function tasa(parte: number, total: number): number | null {
@@ -133,7 +143,7 @@ export function serieCierre(datos: MetricasDashboard): { meses: string[]; series
   const evolucion = datos.tiempo_cierre.evolucion
   return {
     meses: evolucion.map((m) => m.mes),
-    series: [{ nombre: 'Promedio de días', color: '#0967d2', valores: evolucion.map((m) => m.promedio_dias) }],
+    series: [{ nombre: 'Promedio de días', color: COLOR.violeta, valores: evolucion.map((m) => m.promedio_dias) }],
   }
 }
 
@@ -151,4 +161,41 @@ export function seriesConversion(datos: MetricasDashboard): { meses: string[]; s
       { nombre: 'Ofertas → Ingresos', color: COLORES_CONVERSION[2], valores: evolucion.map((m) => tasa(m.ingresos, m.ofertas)) },
     ],
   }
+}
+
+/**
+ * Postulaciones por mes de postulación y hasta qué etapa llegaron (una serie por etapa, con el color de la etapa). Son
+ * los mismos números del embudo por mes, que el backend ya manda.
+ */
+export function seriesPostulacionesPorEtapa(datos: MetricasDashboard): {
+  meses: string[]
+  series: { nombre: string; color: string; valores: number[] }[]
+} {
+  const evolucion = datos.embudo.evolucion
+  return {
+    meses: evolucion.map((m) => m.mes),
+    series: [
+      { nombre: 'Postulados', color: COLOR_ETAPA.postulados, valores: evolucion.map((m) => m.postulados) },
+      { nombre: 'Entrevistas', color: COLOR_ETAPA.entrevistas, valores: evolucion.map((m) => m.entrevistas) },
+      { nombre: 'Ofertas', color: COLOR_ETAPA.ofertas, valores: evolucion.map((m) => m.ofertas) },
+      { nombre: 'Ingresos', color: COLOR_ETAPA.ingresos, valores: evolucion.map((m) => m.ingresos) },
+    ],
+  }
+}
+
+/** Ingresos concretados en el período: la suma de los ingresos por mes que manda el backend. */
+export function totalIngresos(g: Gerencial): number {
+  return g.ingresos.reduce((total, m) => total + m.ingresos, 0)
+}
+
+/** Línea de contexto de la tarjeta de ingresos del Manager: en cuántos meses hubo ingresos, o que no hubo. */
+export function detalleIngresos(g: Gerencial): string {
+  const meses = g.ingresos.filter((m) => m.ingresos > 0).length
+  if (!meses) return 'Nadie pasó a Ingreso en el período'
+  return g.ingresos.length > 1 ? `En ${plural(meses, 'mes', 'meses')} del período` : 'Personas que pasaron a Ingreso'
+}
+
+/** Búsquedas cerradas con éxito (Ganadas) en el período: la suma de las cerradas por mes del volumen. */
+export function totalCerradas(g: Gerencial): number {
+  return g.volumen.reduce((total, m) => total + m.cerradas, 0)
 }

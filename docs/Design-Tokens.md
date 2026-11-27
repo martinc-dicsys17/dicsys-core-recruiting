@@ -24,6 +24,9 @@ identidad sin mirar el template legacy. Si cambia el `base.html`, cambia este ar
 | `accent-orange` | `#FB8C00` | alertas |
 | `accent-purple` | `#8E24AA` | |
 | `accent-cyan` | `#00ACC1` | |
+| `accent-*-50` / `accent-*-100` | verde `#F1F8E9`/`#DCEDC8`, naranja `#FFF3E0`/`#FFE0B2`, violeta `#F3E5F5`/`#E1BEE7`, celeste `#E0F7FA`/`#B2EBF2`, amarillo 50 `#FFFDE7` | fondos suaves y bordes de los acentos (solo SPA) |
+| `accent-green-700` | `#558B2F` | serie «Ingresos / Cerradas» en gráficos (el verde base contra el naranja no se distingue con daltonismo protan) |
+| `accent-green-800`, `accent-orange-800`, `accent-purple-700`, `accent-cyan-800` | `#33691E`, `#B84A00`, `#6A1B9A`, `#006A74` | texto sobre fondo claro con el color del acento (contraste ≥ 4,5:1) |
 | `dark-50` … `dark-900` | `#F8FAFC`, `#F1F5F9`, `#E2E8F0`, `#CBD5E1`, `#94A3B8`, `#64748B`, `#475569`, `#334155`, `#1E293B`, `#0F172A` | escala de grises (idéntica a `slate` de Tailwind); `dark-900` es el sidebar |
 
 ## Tipografía
@@ -69,6 +72,22 @@ identidad sin mirar el template legacy. Si cambia el `base.html`, cambia este ar
   --color-accent-orange: #FB8C00;
   --color-accent-purple: #8E24AA;
   --color-accent-cyan: #00ACC1;
+
+  /* Tonos de los acentos (solo SPA; los usan los dashboards de Recruiting) */
+  --color-accent-green-50: #F1F8E9;
+  --color-accent-green-100: #DCEDC8;
+  --color-accent-green-700: #558B2F;
+  --color-accent-green-800: #33691E;
+  --color-accent-orange-50: #FFF3E0;
+  --color-accent-orange-100: #FFE0B2;
+  --color-accent-orange-800: #B84A00;
+  --color-accent-purple-50: #F3E5F5;
+  --color-accent-purple-100: #E1BEE7;
+  --color-accent-purple-700: #6A1B9A;
+  --color-accent-cyan-50: #E0F7FA;
+  --color-accent-cyan-100: #B2EBF2;
+  --color-accent-cyan-800: #006A74;
+  --color-accent-yellow-50: #FFFDE7;
 
   --color-dark-50: #F8FAFC;
   --color-dark-100: #F1F5F9;

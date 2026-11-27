@@ -36,7 +36,8 @@ mover de etapa, descartar y reingresar (con el adjunto, multipart) usan la ruta 
 Pruebas de sus reglas: `node --test tests/pipeline_reglas.test.mjs`; E2E: `e2e/specs/13-pipeline.spec.ts`.
 **Dashboard Recruiting** (`/v2/recruiting/dashboard`), metricas con datos reales: `/recruiting/dashboard` (Flask) redirige
 ahi conservando `periodo`, `area` y `seniority`. El rol de Dicsys Core decide el dashboard: Administrador ve el Manager
-Dashboard (ademas volumen, ingresos, evolucion por mes y «Usuarios externos», segun `gerencial` de la API); Usuario, el normal.
+Dashboard (`VistaManager`: resultados, tendencias, «Usuarios externos» y detalle operativo, segun `gerencial` de la API);
+Usuario, el Dashboard Recruiting (`VistaOperativa`, panel operativo). Colores por significado en `dashboard/paleta.ts`.
 Periodo: combos Mes o trimestre y Año, cada uno con «Todos» (`periodo=2026-11`, `2026-T4`, `2026`, `todos-11`, `todos-T4` o `todos`); seniority del catalogo de niveles.
 Una sola consulta (`GET /api/v1/recruiting/dashboard/metricas`) alimenta toda la pantalla (sin selector de vistas); los graficos
 son HTML/CSS y SVG para las lineas (sin dependencias nuevas) con su vista de tabla. Detalle de las metricas en `docs/modulos/recruiting.md`.

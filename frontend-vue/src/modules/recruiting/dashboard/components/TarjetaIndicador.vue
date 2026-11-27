@@ -1,19 +1,24 @@
 <script setup lang="ts">
 import { Ban, Minus, type LucideIcon } from '@lucide/vue'
+import { computed } from 'vue'
 
+import { TONOS, type Tono } from '../paleta'
 import AyudaMetrica from './AyudaMetrica.vue'
 
 /**
- * Tarjeta de un indicador. Distingue tres casos que no son lo mismo:
+ * Tarjeta de un indicador, con el tono de su métrica (paleta.ts). Distingue tres casos que no son lo mismo:
  * - un valor (que puede ser 0),
  * - «Sin datos»: no hay registros en el período para calcularlo,
- * - «No disponible»: el modelo de datos actual no permite calcularlo (con el motivo).
+ * - «No disponible»: el modelo de datos actual no permite calcularlo (con el motivo); va en gris.
  */
-defineProps<{
+const props = defineProps<{
   titulo: string
   icono: LucideIcon
+  tono: Tono
   /** Valor ya formateado; null = «Sin datos». */
   valor: string | null
+  /** Unidad chica al lado del valor (por ejemplo «días»). */
+  unidad?: string
   /** Línea de contexto bajo el valor (base del cálculo). */
   detalle?: string
   ayuda: string
@@ -21,38 +26,44 @@ defineProps<{
   motivo?: string | null
   testId: string
 }>()
+
+const clases = computed(() => TONOS[props.noDisponible ? 'neutro' : props.tono])
 </script>
 
 <template>
-  <article class="flex flex-col rounded-2xl border border-dark-100 bg-white p-5 shadow-soft" :data-testid="testId">
-    <div class="mb-4 flex items-start justify-between gap-3">
-      <div class="flex items-center gap-3">
-        <span
-          class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl shadow-soft"
-          :class="noDisponible ? 'bg-dark-100 text-dark-500' : 'bg-linear-to-br from-primary-500 to-primary-700 text-white'"
-        >
-          <component :is="icono" class="h-5 w-5" />
-        </span>
-        <h3 class="text-sm font-semibold text-dark-700">{{ titulo }}</h3>
-      </div>
+  <article
+    class="relative flex h-full flex-col overflow-hidden rounded-2xl border p-5 pt-6 shadow-soft"
+    :class="[clases.fondo, clases.borde]"
+    :data-testid="testId"
+  >
+    <span class="absolute inset-x-0 top-0 h-1" :class="clases.franja" aria-hidden="true"></span>
+    <!-- ícono y ayuda arriba; el título en su propia línea, con todo el ancho de la tarjeta -->
+    <div class="mb-3 flex items-start justify-between gap-3">
+      <span class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl shadow-sm" :class="clases.icono">
+        <component :is="icono" class="h-5 w-5" />
+      </span>
       <AyudaMetrica :texto="ayuda" :titulo="titulo" />
     </div>
+    <h3 class="mb-2 text-sm leading-snug font-semibold text-dark-700">{{ titulo }}</h3>
 
     <template v-if="noDisponible">
-      <p class="flex items-center gap-2 text-lg font-bold text-dark-500" :data-testid="`${testId}-valor`">
+      <p class="flex items-center gap-2 text-xl font-bold text-dark-500" :data-testid="`${testId}-valor`">
         <Ban class="h-5 w-5" /> No disponible
       </p>
-      <p v-if="motivo" class="mt-2 text-xs leading-relaxed text-dark-500">{{ motivo }}</p>
+      <p v-if="motivo" class="mt-2 text-xs leading-relaxed text-dark-500" :data-testid="`${testId}-motivo`">{{ motivo }}</p>
     </template>
     <template v-else-if="valor === null">
-      <p class="flex items-center gap-2 text-2xl font-bold text-dark-400" :data-testid="`${testId}-valor`">
-        <Minus class="h-5 w-5" /> Sin datos
+      <p class="flex items-center gap-2 text-3xl font-bold text-dark-400" :data-testid="`${testId}-valor`">
+        <Minus class="h-6 w-6" /> Sin datos
       </p>
-      <p v-if="detalle" class="mt-1 text-sm text-dark-500">{{ detalle }}</p>
+      <p v-if="detalle" class="mt-2 text-sm text-dark-500">{{ detalle }}</p>
     </template>
     <template v-else>
-      <p class="text-3xl font-bold tracking-tight text-dark-900" :data-testid="`${testId}-valor`">{{ valor }}</p>
-      <p v-if="detalle" class="mt-1 text-sm text-dark-500">{{ detalle }}</p>
+      <p class="flex items-baseline gap-1.5">
+        <span class="text-4xl leading-none font-extrabold tracking-tight tabular-nums" :class="clases.texto" :data-testid="`${testId}-valor`">{{ valor }}</span>
+        <span v-if="unidad" class="text-base font-semibold text-dark-500">{{ unidad }}</span>
+      </p>
+      <p v-if="detalle" class="mt-2.5 text-sm leading-snug text-dark-600">{{ detalle }}</p>
     </template>
   </article>
 </template>

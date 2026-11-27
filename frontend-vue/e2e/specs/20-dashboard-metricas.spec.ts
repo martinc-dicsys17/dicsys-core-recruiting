@@ -9,7 +9,9 @@ import { sql } from '../stack'
 
 /**
  * Dashboard de Recruiting (métricas): el ítem «Dashboard Recruiting» abre la pantalla Vue para todos los perfiles con
- * el ítem; el rol de Dicsys Core decide cuál ven (Administrador: Manager Dashboard; Usuario: Dashboard normal). Filtros
+ * el ítem; el rol de Dicsys Core decide cuál ven (Administrador: Manager Dashboard, con su propio título y secciones;
+ * Usuario: Dashboard Recruiting, el panel operativo). La API también lo hace cumplir: `gerencial` solo para el rol
+ * Administrador y /manager-dashboard con 403 para el resto. Filtros
  * de período (mes y año, cada uno con
  * «Todos»), área y seniority (del catálogo de niveles) en la URL,
  * sin selector de vistas, y los números de la pantalla iguales a los de la API (los
@@ -42,6 +44,17 @@ async function abrirDashboard(page: Page, query = ''): Promise<void> {
   await expect(page.getByTestId('resumen-filtros')).toBeVisible()
 }
 
+/** Un usuario sin rol Administrador ve el panel operativo y la API no le da nada del Manager Dashboard. */
+async function sinManager(page: Page): Promise<void> {
+  await expect(page.getByTestId('dashboard-tipo')).toHaveText('Operativo')
+  await expect(page.getByTestId('vista-operativa')).toBeVisible()
+  await expect(page.getByTestId('vista-manager')).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'Manager Dashboard' })).toHaveCount(0)
+  const metricas = await page.request.get(`/api/v1/recruiting/dashboard/metricas?periodo=${MES}`)
+  expect(((await metricas.json()) as { gerencial: unknown }).gerencial).toBeNull()
+  expect((await page.request.get('/api/v1/recruiting/manager-dashboard')).status()).toBe(403)
+}
+
 /** Los números visibles de la pantalla son los de la API para los mismos filtros. */
 async function coincideConLaApi(page: Page, api: Metricas): Promise<void> {
   await expect(page.getByTestId('resumen-filtros')).toContainText(api.filtros.periodo.etiqueta)
@@ -69,14 +82,18 @@ test.describe('perfil de Recruiting (reclutador)', () => {
     await coincideConLaApi(page, await metricasApi(page, { periodo: MES }))
     // la aceptación de ofertas no se inventa: el sistema todavía no registra su resultado
     await expect(page.getByTestId('kpi-ofertas-valor')).toHaveText(/No disponible/)
-    await expect(page.getByTestId('ofertas-motivo')).toHaveText(
+    await expect(page.getByTestId('kpi-ofertas-motivo')).toHaveText(
       'Falta el registro de ofertas: todavía no se registra si fueron aceptadas o rechazadas.',
     )
     // las secciones del Manager Dashboard (rol Administrador) no se muestran al rol Usuario
     await expect(page.getByTestId('panel-volumen')).toHaveCount(0)
     await expect(page.getByTestId('panel-externos')).toHaveCount(0)
     await expect(page.getByTestId('cancelacion-limitacion')).toContainText('Se considera el estado actual, no la fecha en que ocurrió el cambio.')
+    await sinManager(page)
     await page.screenshot({ path: path.join(CAPTURAS, 'operativa.png'), fullPage: true })
+    await page.setViewportSize({ width: 1280, height: 900 })
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+    await page.screenshot({ path: path.join(CAPTURAS, 'operativa-1280.png'), fullPage: true })
   })
 
   test('los filtros se combinan, quedan en la URL y se conservan al recargar', async ({ page }) => {
@@ -233,6 +250,7 @@ test.describe('perfil con solo el ítem Dashboard', () => {
   test('entra al dashboard de métricas aunque no tenga otros ítems de Recruiting', async ({ page }) => {
     await abrirDashboard(page)
     await coincideConLaApi(page, await metricasApi(page, { periodo: MES }))
+    await sinManager(page)
   })
 })
 
@@ -280,6 +298,11 @@ test.describe('EXTERNOS con el ítem Dashboard', () => {
     expect(propias.cancelacion.busquedas_abiertas).toBe(1) // solo la asignada, aunque la empresa tenga más
     await coincideConLaApi(page, propias)
     await expect(page.getByTestId('dashboard-notas')).toContainText('tenés asignadas')
+    // EXTERNOS no es administrador: ve el panel operativo, aunque entre por la URL vieja del Manager Dashboard
+    await sinManager(page)
+    await page.goto('/recruiting/dashboard/manager')
+    await expect(page.getByRole('heading', { level: 1, name: 'Dashboard Recruiting' })).toBeVisible()
+    await expect(page.getByTestId('vista-manager')).toHaveCount(0)
   })
 })
 
@@ -293,16 +316,42 @@ test.describe('rol Administrador: Manager Dashboard', () => {
       await expect(page).toHaveURL(/\/v2\/recruiting\/dashboard/)
     }
     await page.goto('/recruiting/dashboard?periodo=' + ANIO)
-    await expect(page.getByTestId('vista-operativa')).toBeVisible()
-    for (const panel of ['panel-volumen', 'panel-ingresos', 'panel-evolucion-cierre', 'panel-evolucion-embudo', 'panel-externos']) {
+    // el Manager Dashboard es otra pantalla: su título, su etiqueta y sus secciones, no el panel operativo
+    await expect(page.getByRole('heading', { level: 1, name: 'Manager Dashboard' })).toBeVisible()
+    await expect(page.getByTestId('dashboard-tipo')).toHaveText('Gestión')
+    await expect(page.getByTestId('vista-manager')).toBeVisible()
+    await expect(page.getByTestId('vista-operativa')).toHaveCount(0)
+    for (const panel of [
+      'panel-volumen',
+      'panel-ingresos',
+      'panel-evolucion-cierre',
+      'panel-evolucion-embudo',
+      'panel-externos',
+      'panel-embudo',
+      'panel-cancelacion',
+    ]) {
       await expect(page.getByTestId(panel)).toBeVisible()
     }
     await expect(page.getByRole('tablist')).toHaveCount(0)
     const api = await page.request.get(`/api/v1/recruiting/dashboard/metricas?periodo=${ANIO}`)
     expect(api.status()).toBe(200)
-    const cuerpo = (await api.json()) as { gerencial: { volumen: { mes: string }[] } | null }
+    const cuerpo = (await api.json()) as {
+      cancelacion: { busquedas_abiertas: number }
+      gerencial: { volumen: { mes: string }[]; ingresos: { ingresos: number }[] } | null
+    }
     expect(cuerpo.gerencial?.volumen.length).toBe(HOY.getMonth() + 1)
+    // los indicadores ejecutivos son los números de la API
+    await expect(page.getByTestId('kpi-busquedas-abiertas-valor')).toHaveText(String(cuerpo.cancelacion.busquedas_abiertas))
+    const ingresos = cuerpo.gerencial!.ingresos.reduce((total, m) => total + m.ingresos, 0)
+    await expect(page.getByTestId('kpi-ingresos-valor')).toHaveText(String(ingresos))
+    expect((await page.request.get('/api/v1/recruiting/manager-dashboard')).status()).toBe(200)
     await expect(page.getByTestId('cancelacion-nota-externos')).toContainText('no necesariamente representa un fallo')
     await page.screenshot({ path: path.join(CAPTURAS, 'admin-completo.png'), fullPage: true })
+    // sin desbordes horizontales en los anchos de escritorio
+    for (const ancho of [1280, 1920]) {
+      await page.setViewportSize({ width: ancho, height: 900 })
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+      await page.screenshot({ path: path.join(CAPTURAS, `admin-${ancho}.png`), fullPage: true })
+    }
   })
 })

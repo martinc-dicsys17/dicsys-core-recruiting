@@ -57,19 +57,22 @@ const valorTexto = (v: number | null) => (v === null ? SIN_DATOS : props.formato
 
 <template>
   <div :data-testid="testId">
-    <p v-if="!hayDatos" class="rounded-xl bg-dark-50 px-4 py-6 text-center text-sm text-dark-500" :data-testid="`${testId}-vacio`">
+    <p v-if="!hayDatos" class="flex min-h-56 items-center justify-center rounded-xl border border-dashed border-dark-200 bg-dark-50/70 px-4 py-6 text-center text-sm text-dark-500" :data-testid="`${testId}-vacio`">
       {{ vacio }}
     </p>
     <template v-else>
       <div class="mb-2 flex flex-wrap items-center justify-between gap-3">
-        <ul class="flex flex-wrap gap-x-4 gap-y-1 text-xs text-dark-600">
+        <ul class="flex flex-wrap gap-x-4 gap-y-1.5 text-xs font-medium text-dark-700" aria-label="Series">
           <li v-for="s in series" :key="s.nombre" class="inline-flex items-center gap-1.5">
-            <span class="h-0.5 w-4 rounded" :style="{ backgroundColor: s.color }"></span> {{ s.nombre }}
+            <span class="relative h-[3px] w-5 rounded" :style="{ backgroundColor: s.color }">
+              <span class="absolute top-1/2 left-1/2 h-2 w-2 -translate-1/2 rounded-full" :style="{ backgroundColor: s.color }"></span>
+            </span>
+            {{ s.nombre }}
           </li>
         </ul>
         <button
           type="button"
-          class="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-medium text-primary-600 hover:bg-primary-50"
+          class="inline-flex items-center gap-1.5 rounded-lg border border-dark-200 bg-white px-2.5 py-1 text-xs font-semibold text-dark-600 transition-colors hover:border-primary-200 hover:bg-primary-50 hover:text-primary-700"
           :aria-pressed="comoTabla"
           @click="comoTabla = !comoTabla"
         >
@@ -98,7 +101,7 @@ const valorTexto = (v: number | null) => (v === null ? SIN_DATOS : props.formato
         </div>
         <div class="min-w-0 flex-1">
           <svg :viewBox="`0 0 ${ANCHO} ${ALTO}`" preserveAspectRatio="none" class="h-48 w-full overflow-visible" role="img" :aria-label="series.map((s) => s.nombre).join(', ')">
-            <line v-for="g in guias" :key="g.y" :x1="0" :x2="ANCHO" :y1="g.y" :y2="g.y" stroke="#e2e8f0" stroke-width="1" vector-effect="non-scaling-stroke" />
+            <line v-for="g in guias" :key="g.y" :x1="0" :x2="ANCHO" :y1="g.y" :y2="g.y" stroke="#e2e8f0" stroke-dasharray="4 4" stroke-width="1" vector-effect="non-scaling-stroke" />
             <g v-for="s in series" :key="s.nombre">
               <polyline
                 v-for="(puntos, t) in tramos(s.valores)"
@@ -111,7 +114,7 @@ const valorTexto = (v: number | null) => (v === null ? SIN_DATOS : props.formato
                 vector-effect="non-scaling-stroke"
               />
               <template v-for="(v, i) in s.valores" :key="i">
-                <circle v-if="v !== null" :cx="x(i)" :cy="y(v)" r="3.5" :fill="s.color" vector-effect="non-scaling-stroke">
+                <circle v-if="v !== null" :cx="x(i)" :cy="y(v)" r="4.5" :fill="s.color" stroke="#fff" stroke-width="2" vector-effect="non-scaling-stroke">
                   <title>{{ etiquetaMes(meses[i] ?? '', true) }} · {{ s.nombre }}: {{ formato(v) }}</title>
                 </circle>
               </template>

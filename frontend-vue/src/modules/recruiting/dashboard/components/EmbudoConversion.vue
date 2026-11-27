@@ -4,7 +4,7 @@ import Tooltip from 'primevue/tooltip'
 import { computed, ref } from 'vue'
 
 import { formatoNumero, formatoPorcentaje, plural } from '../filtros'
-import { anchoBarra, COLORES_EMBUDO, esMayorCaida, mensajeMayorCaida, textoTransicion } from '../presentacion'
+import { anchoBarra, COLOR_ETAPA, esMayorCaida, mensajeMayorCaida, textoTransicion } from '../presentacion'
 import type { Embudo } from '../types'
 
 /**
@@ -46,7 +46,7 @@ const mayorCaida = computed(() => mensajeMayorCaida(props.embudo))
       <div class="mb-3 flex justify-end">
         <button
           type="button"
-          class="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-medium text-primary-600 hover:bg-primary-50"
+          class="inline-flex items-center gap-1.5 rounded-lg border border-dark-200 bg-white px-2.5 py-1 text-xs font-semibold text-dark-600 transition-colors hover:border-primary-200 hover:bg-primary-50 hover:text-primary-700"
           :aria-pressed="comoTabla"
           @click="comoTabla = !comoTabla"
         >
@@ -83,26 +83,27 @@ const mayorCaida = computed(() => mensajeMayorCaida(props.embudo))
       </table>
 
       <ol v-else class="space-y-1" aria-label="Embudo de conversión">
-        <li v-for="(etapa, i) in embudo.etapas" :key="etapa.clave" :data-testid="`embudo-etapa-${etapa.clave}`">
+        <li v-for="etapa in embudo.etapas" :key="etapa.clave" :data-testid="`embudo-etapa-${etapa.clave}`">
           <!-- Transición desde la etapa anterior: conversión y pérdida -->
           <div
             v-if="textoTransicion(etapa)"
-            class="my-1 ml-2 flex items-center gap-2 text-xs"
-            :class="esMayorCaida(embudo, etapa) ? 'font-semibold text-amber-800' : 'text-dark-500'"
+            class="my-1.5 ml-[7.75rem] flex flex-wrap items-center gap-2 text-xs"
+            :class="esMayorCaida(embudo, etapa) ? 'font-semibold text-accent-orange-800' : 'text-dark-500'"
             :data-testid="`embudo-transicion-${etapa.clave}`"
           >
             <ArrowDown class="h-3.5 w-3.5 shrink-0" />
             <span>{{ textoTransicion(etapa) }}</span>
             <span
               v-if="esMayorCaida(embudo, etapa)"
-              class="inline-flex items-center gap-1 rounded-md bg-amber-50 px-1.5 py-0.5 text-[11px] text-amber-800 ring-1 ring-amber-200"
+              class="inline-flex items-center gap-1 rounded-full bg-accent-orange-50 px-2 py-0.5 text-[11px] font-bold text-accent-orange-800 ring-1 ring-accent-orange-100"
             >
               <TrendingDown class="h-3 w-3" /> Mayor caída
             </span>
           </div>
 
-          <div class="grid grid-cols-[minmax(7rem,9rem)_1fr] items-center gap-3">
-            <span class="flex items-center gap-1 text-sm font-medium text-dark-800">
+          <div class="grid grid-cols-[7rem_1fr] items-center gap-3">
+            <span class="flex items-center gap-1.5 text-sm font-semibold text-dark-800">
+              <span class="h-2.5 w-2.5 shrink-0 rounded-full" :style="{ backgroundColor: COLOR_ETAPA[etapa.clave] }" aria-hidden="true"></span>
               {{ etapa.nombre }}
               <span
                 v-if="!compacto"
@@ -115,19 +116,24 @@ const mayorCaida = computed(() => mensajeMayorCaida(props.embudo))
               </span>
             </span>
             <div class="flex min-w-0 items-center gap-3">
+              <!-- el riel gris es el total de postulados; el tooltip va en el riel para que una etapa en 0 también lo tenga -->
               <div
                 v-tooltip.top="{
                   value: `${etapa.nombre}: ${plural(etapa.cantidad, 'postulación', 'postulaciones')} (${formatoPorcentaje(etapa.porcentaje_del_inicio)} de los postulados)`,
                   class: 'text-xs',
                 }"
-                class="h-6 rounded-r transition-[width] duration-500"
-                :style="{ width: `${anchoBarra(etapa.cantidad, maximo) * 0.8}%`, backgroundColor: COLORES_EMBUDO[i] }"
+                class="h-8 min-w-0 flex-1 overflow-hidden rounded-lg bg-dark-100 outline-none focus-visible:ring-2 focus-visible:ring-primary-300"
                 tabindex="0"
                 role="img"
                 :aria-label="`${etapa.nombre}: ${etapa.cantidad} postulaciones`"
-              ></div>
-              <span class="shrink-0 text-sm text-dark-700">
-                <strong class="font-bold text-dark-900" :data-testid="`embudo-cantidad-${etapa.clave}`">{{ formatoNumero(etapa.cantidad) }}</strong>
+              >
+                <div
+                  class="h-full rounded-lg transition-[width] duration-500"
+                  :style="{ width: `${anchoBarra(etapa.cantidad, maximo)}%`, backgroundColor: COLOR_ETAPA[etapa.clave] }"
+                ></div>
+              </div>
+              <span class="w-28 shrink-0 text-right text-sm text-dark-700">
+                <strong class="text-base font-extrabold text-dark-900" :data-testid="`embudo-cantidad-${etapa.clave}`">{{ formatoNumero(etapa.cantidad) }}</strong>
                 <span class="text-dark-500"> · {{ formatoPorcentaje(etapa.porcentaje_del_inicio) }}</span>
               </span>
             </div>
@@ -137,7 +143,7 @@ const mayorCaida = computed(() => mensajeMayorCaida(props.embudo))
 
       <p
         v-if="mayorCaida"
-        class="mt-4 flex items-start gap-2 rounded-xl bg-amber-50 px-3 py-2.5 text-sm text-amber-900 ring-1 ring-amber-200"
+        class="mt-5 flex items-start gap-2 rounded-xl border-l-4 border-accent-orange bg-accent-orange-50 px-3 py-2.5 text-sm font-medium text-accent-orange-800"
         data-testid="embudo-mayor-caida"
       >
         <TrendingDown class="mt-0.5 h-4 w-4 shrink-0" /> {{ mayorCaida }}

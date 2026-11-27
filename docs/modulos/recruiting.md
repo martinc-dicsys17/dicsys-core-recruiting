@@ -32,11 +32,24 @@ avisos», que abre el caso (también para las notificaciones ya enviadas).
 - **Acceso**: el permiso de siempre, `recruiting.dashboard`, por grupo (Configuración → Permisos); para que lo vean
   todos los perfiles se asigna el ítem a cada grupo. No hay un control aparte. Lo exigen `/recruiting/dashboard`,
   `/recruiting/dashboard/actividad`, `/v2/recruiting/dashboard` y la API.
-- **Manager Dashboard (rol Administrador)**: las mismas métricas que el Dashboard normal y, además, las gerenciales:
-  volumen de búsquedas por mes (abiertas, cerradas y canceladas; las canceladas por mes de
-  apertura), ingresos concretados por mes, evolución del tiempo promedio de cierre (línea) y de las tasas del embudo
-  (línea), y «Usuarios externos» (resumen, alertas y comparativa: lo que se conserva del Manager Dashboard, con su API
-  `GET /manager-dashboard`, que exige el mismo rol). El backend decide por el rol del usuario, que lee de la base en
+- **Dashboard Recruiting (rol Usuario, panel operativo, `VistaOperativa`)**: título «Dashboard Recruiting» con la
+  etiqueta «Operativo». Cuatro indicadores (postulaciones, tiempo promedio de cierre, tasa de cancelación y aceptación
+  de ofertas), el embudo con «Dónde están hoy» al lado, el tiempo de cierre (gráfico por mes cuando el período abarca
+  varios) junto a la cancelación, y las postulaciones por mes por etapa alcanzada (con su vista de tabla).
+- **Manager Dashboard (rol Administrador, panel de gestión, `VistaManager`)**: otra pantalla, no el panel operativo con
+  secciones de más. Título «Manager Dashboard» con la etiqueta «Gestión» y cuatro bloques en orden de lectura
+  ejecutiva: «Resultados del período» (búsquedas abiertas con las cerradas con éxito, ingresos concretados, tiempo
+  promedio de cierre y tasa de cancelación; los totales suman lo que manda `gerencial`), «Tendencias por mes» (volumen
+  de búsquedas: abiertas, cerradas y canceladas, las canceladas por mes de apertura; ingresos concretados; evolución
+  del tiempo de cierre y de las tasas del embudo), «Equipo externo» («Usuarios externos»: resumen, alertas y
+  comparativa, con su API `GET /manager-dashboard`, que exige el mismo rol) y «Detalle operativo» (embudo, dónde están
+  hoy y cancelación).
+- **Colores** (los dos dashboards, `dashboard/paleta.ts`, tokens de `docs/Design-Tokens.md`): cada color identifica
+  siempre lo mismo, en tarjetas y gráficos. Azul de marca: postulaciones y búsquedas abiertas; celeste: entrevistas y
+  usuarios externos; violeta: ofertas y tiempo de cierre; verde 700: ingresos y búsquedas cerradas; naranja:
+  cancelaciones, pérdidas y alertas; gris: lo no disponible. Las combinaciones de series se validaron para daltonismo.
+- **Qué dashboard se ve**: el backend decide y la pantalla solo lo refleja (mientras carga, el título usa el rol de la
+  sesión para no parpadear; el contenido sale de la API). El inicio después del login no cambia: es el de Dicsys Core. El backend decide por el rol del usuario, que lee de la base en
   cada pedido: manda `gerencial` al rol Administrador y `null` al rol Usuario. Cambiar el rol de un usuario cambia su
   dashboard en el pedido siguiente, sin volver a entrar. Los grupos de permisos no cambian: siguen dando el acceso al
   ítem y a las demás funciones. `/recruiting/dashboard/manager` redirige al Dashboard; su pantalla Jinja y su proxy se

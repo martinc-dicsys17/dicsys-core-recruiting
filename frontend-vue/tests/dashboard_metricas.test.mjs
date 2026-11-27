@@ -24,7 +24,11 @@ import {
 } from '../src/modules/recruiting/dashboard/filtros.ts'
 import {
   anchoBarra,
+  COLOR_ETAPA,
+  COLORES_CONVERSION,
+  COLORES_VOLUMEN,
   detalleCancelacion,
+  detalleIngresos,
   detallePostulaciones,
   esMayorCaida,
   mensajeMayorCaida,
@@ -32,9 +36,13 @@ import {
   puntosIngresos,
   serieCierre,
   seriesConversion,
+  seriesPostulacionesPorEtapa,
   seriesVolumen,
   textoTransicion,
+  totalCerradas,
+  totalIngresos,
 } from '../src/modules/recruiting/dashboard/presentacion.ts'
+import { COLOR } from '../src/modules/recruiting/dashboard/paleta.ts'
 
 const HOY = new Date(2026, 10, 26) // 26 de noviembre de 2026
 const filtro = (mes, anio, area = '', seniority = '', trimestre = null) => ({ mes, trimestre, anio, area, seniority })
@@ -256,4 +264,37 @@ test('evolución del cierre, volumen e ingresos por mes', () => {
   assert.deepEqual(volumen.series.map((s) => s.valores), [[5], [2], [1]])
   assert.equal(volumen.series[2].nombre, 'Canceladas (mes de apertura)')
   assert.deepEqual(puntosIngresos(gerencial), [{ mes: '2026-10', valor: 3, detalle: ['Octubre de 2026: 3 ingresos'] }])
+})
+
+test('postulaciones por mes: una serie por etapa con los números del embudo y el color de cada etapa', () => {
+  const datos = { embudo: { evolucion: [mes('2026-10', 10, 8, 4, 2), mes('2026-11', 3, 0, 0, 0)] } }
+  const { meses, series } = seriesPostulacionesPorEtapa(datos)
+  assert.deepEqual(meses, ['2026-10', '2026-11'])
+  assert.deepEqual(series.map((s) => s.nombre), ['Postulados', 'Entrevistas', 'Ofertas', 'Ingresos'])
+  assert.deepEqual(series.map((s) => s.valores), [[10, 3], [8, 0], [4, 0], [2, 0]])
+  assert.deepEqual(series.map((s) => s.color), [COLOR_ETAPA.postulados, COLOR_ETAPA.entrevistas, COLOR_ETAPA.ofertas, COLOR_ETAPA.ingresos])
+})
+
+test('totales del Manager: ingresos y cerradas suman lo que manda el backend, sin inventar', () => {
+  const g = {
+    volumen: [{ mes: '2026-10', abiertas: 5, cerradas: 2, canceladas: 1 }, { mes: '2026-11', abiertas: 1, cerradas: 1, canceladas: 0 }],
+    ingresos: [{ mes: '2026-10', ingresos: 3 }, { mes: '2026-11', ingresos: 0 }],
+  }
+  assert.equal(totalIngresos(g), 3)
+  assert.equal(totalCerradas(g), 3)
+  assert.equal(detalleIngresos(g), 'En 1 mes del período')
+  assert.equal(detalleIngresos({ ingresos: [{ mes: '2026-11', ingresos: 0 }] }), 'Nadie pasó a Ingreso en el período')
+  assert.equal(detalleIngresos({ ingresos: [{ mes: '2026-11', ingresos: 2 }] }), 'Personas que pasaron a Ingreso')
+  assert.equal(totalIngresos({ ingresos: [] }), 0)
+})
+
+test('paleta: cada entidad tiene su color de Design-Tokens y es el mismo en todos los gráficos', () => {
+  assert.equal(COLOR_ETAPA.postulados, '#0967d2') // azul de marca
+  assert.equal(new Set(Object.values(COLOR_ETAPA)).size, 4)
+  // Ingresos y Cerradas son la misma entidad de resultado: mismo verde
+  assert.equal(COLORES_VOLUMEN.cerradas, COLOR_ETAPA.ingresos)
+  assert.equal(COLORES_VOLUMEN.canceladas, COLOR.naranja)
+  // cada tasa de paso lleva el color de la etapa a la que se llega
+  assert.deepEqual([...COLORES_CONVERSION], [COLOR_ETAPA.entrevistas, COLOR_ETAPA.ofertas, COLOR_ETAPA.ingresos])
+  assert.equal(serieCierre({ tiempo_cierre: { evolucion: [] } }).series[0].color, COLOR.violeta)
 })

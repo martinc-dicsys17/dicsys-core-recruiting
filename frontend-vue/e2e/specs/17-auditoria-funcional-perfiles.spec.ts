@@ -145,6 +145,8 @@ test.describe('1. RECLUTADOR', () => {
       await page.locator('#skills').press('Enter')
       await page.getByTestId('guardar').click()
       await expect(page.getByText('Oportunidad creada exitosamente.')).toBeVisible()
+      // la pantalla vuelve sola al listado a los 900 ms: hay que esperarlo, o ese redirect pisa la navegación siguiente
+      await page.waitForURL(/\/v2\/recruiting\/oportunidades$/)
     }
     busquedaId = enBase(`select id from recruiting_oportunidades where titulo='${TITULO}'`)
     otraId = enBase(`select id from recruiting_oportunidades where titulo='${OTRA}'`)
