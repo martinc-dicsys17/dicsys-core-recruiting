@@ -80,10 +80,10 @@ test.describe('perfil de Recruiting (reclutador)', () => {
     await expect(page.getByRole('tablist')).toHaveCount(0)
     await expect(page.getByText('Vista gerencial')).toHaveCount(0)
     await coincideConLaApi(page, await metricasApi(page, { periodo: MES }))
-    // la aceptación de ofertas no se inventa: el sistema todavía no registra su resultado
+    // la aceptación de ofertas no se inventa: todavía no se calcula con el registro de ofertas
     await expect(page.getByTestId('kpi-ofertas-valor')).toHaveText(/No disponible/)
     await expect(page.getByTestId('kpi-ofertas-motivo')).toHaveText(
-      'Falta el registro de ofertas: todavía no se registra si fueron aceptadas o rechazadas.',
+      'Todavía no se calcula: el registro de ofertas es reciente y las ofertas anteriores no quedaron registradas, así que no hay base confiable para medir cuántas se aceptan.',
     )
     // las secciones del Manager Dashboard (rol Administrador) no se muestran al rol Usuario
     await expect(page.getByTestId('panel-volumen')).toHaveCount(0)

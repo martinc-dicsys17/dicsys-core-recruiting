@@ -28,8 +28,10 @@ export function anchoBarra(cantidad: number, maximo: number): number {
 
 /** «75 % avanza · se pierden 3 (25 %)» entre una etapa y la anterior; null para la primera. */
 export function textoTransicion(etapa: EtapaEmbudo): string | null {
-  if (etapa.perdidas_desde_anterior === null) return null
+  if (etapa.clave === 'postulados') return null
   if (etapa.conversion_desde_anterior === null) return 'Sin datos: la etapa anterior no tiene postulaciones'
+  // Más postulaciones que en la etapa anterior (datos históricos incompletos): no hay pérdida que mostrar
+  if (etapa.perdidas_desde_anterior === null) return `${formatoPorcentaje(etapa.conversion_desde_anterior)} · más que en la etapa anterior (ver aviso)`
   const perdidas = etapa.perdidas_desde_anterior
   const perdida = perdidas === 1 ? 'se pierde 1' : `se pierden ${formatoNumero(perdidas)}`
   return `${formatoPorcentaje(etapa.conversion_desde_anterior)} avanza · ${perdida} (${formatoPorcentaje(etapa.perdida_desde_anterior)})`

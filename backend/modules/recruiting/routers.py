@@ -42,6 +42,7 @@ from backend.modules.recruiting.parametros_services import (
     SkillsAbm,
     exigir_parametros,
 )
+from backend.modules.recruiting.ofertas_services import OfertaService
 from backend.modules.recruiting.pipeline_services import (
     AltaEnBusquedaService,
     CandidatoDuplicadoService,
@@ -56,6 +57,9 @@ from backend.modules.recruiting.schemas import (
     AsignarExternoRequest,
     AltaEnBusquedaResponse,
     AsignarReclutadorRequest,
+    OfertaCrear,
+    OfertaResponder,
+    OfertaResponse,
     BlacklistAgregarRequest,
     BlacklistItem,
     BlacklistPagina,
@@ -1288,6 +1292,83 @@ async def historial_pipeline(
     """Movimientos del candidato en la búsqueda, del más antiguo al más reciente."""
     filas = PipelineService.historial(db, empresa_id, oportunidad_id, candidato_id, current_user)
     return [HistorialPipelineItem(**fila) for fila in filas]
+
+
+# Ofertas laborales: se registran desde el Pipeline (mismo ítem y misma restricción para EXTERNOS que mover de etapa).
+
+
+@router.get(
+    "/oportunidades/{oportunidad_id}/ofertas",
+    response_model=List[OfertaResponse],
+    operation_id="recruiting_ofertas_de_la_busqueda",
+    responses=responde(403, 404),
+    dependencies=[acceso_pipeline],
+)
+async def listar_ofertas_de_la_busqueda(
+    oportunidad_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    empresa_id: uuid.UUID = Depends(get_empresa_activa),
+    current_user: Usuario = Depends(get_current_user),
+):
+    """Todas las ofertas registradas en la búsqueda (para marcar el estado de cada candidato en el Pipeline)."""
+    return OfertaService.de_la_busqueda(db, empresa_id, oportunidad_id, current_user)
+
+
+@router.get(
+    "/oportunidades/{oportunidad_id}/candidatos/{candidato_id}/ofertas",
+    response_model=List[OfertaResponse],
+    operation_id="recruiting_ofertas_historial",
+    responses=responde(403, 404),
+    dependencies=[acceso_pipeline],
+)
+async def historial_ofertas(
+    oportunidad_id: uuid.UUID,
+    candidato_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    empresa_id: uuid.UUID = Depends(get_empresa_activa),
+    current_user: Usuario = Depends(get_current_user),
+):
+    """Historial de ofertas de la postulación, de la más reciente a la más antigua."""
+    return OfertaService.historial(db, empresa_id, oportunidad_id, candidato_id, current_user)
+
+
+@router.post(
+    "/oportunidades/{oportunidad_id}/candidatos/{candidato_id}/ofertas",
+    response_model=OfertaResponse,
+    status_code=201,
+    operation_id="recruiting_ofertas_registrar",
+    responses=responde(400, 403, 404, 409),
+    dependencies=[acceso_pipeline],
+)
+async def registrar_oferta(
+    oportunidad_id: uuid.UUID,
+    candidato_id: uuid.UUID,
+    datos: OfertaCrear,
+    db: Session = Depends(get_db),
+    empresa_id: uuid.UUID = Depends(get_empresa_activa),
+    current_user: Usuario = Depends(get_current_user),
+):
+    """Registra una oferta enviada (nace Pendiente). 409 si ya hay una Pendiente, el candidato está descartado o en
+    Blacklist, o la búsqueda está Ganada; 403 para el grupo EXTERNOS."""
+    return OfertaService.registrar(db, empresa_id, oportunidad_id, candidato_id, datos, current_user)
+
+
+@router.put(
+    "/ofertas/{oferta_id}/respuesta",
+    response_model=OfertaResponse,
+    operation_id="recruiting_ofertas_responder",
+    responses=responde(400, 403, 404, 409),
+    dependencies=[acceso_pipeline],
+)
+async def responder_oferta(
+    oferta_id: uuid.UUID,
+    datos: OfertaResponder,
+    db: Session = Depends(get_db),
+    empresa_id: uuid.UUID = Depends(get_empresa_activa),
+    current_user: Usuario = Depends(get_current_user),
+):
+    """Marca una oferta Pendiente como Aceptada o Rechazada con la fecha de respuesta (no anterior al envío)."""
+    return OfertaService.responder(db, empresa_id, oferta_id, datos, current_user)
 
 
 def _archivo_etapa_response(archivo) -> EtapaArchivoResponse:

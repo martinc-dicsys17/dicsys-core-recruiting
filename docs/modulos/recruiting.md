@@ -88,19 +88,46 @@ puede calcular con el modelo de datos actual. Todo se agrega en la base con un n
 |---|---|---|
 | Tiempo promedio de cierre | Promedio de días calendario entre la apertura y el cierre exitoso, filtrado por fecha de cierre | `recruiting_oportunidades.fecha_creacion`; cierre = primer movimiento a Ingreso en `recruiting_historial_pipeline` (es el que pasa la búsqueda a Ganada). Solo búsquedas Ganadas |
 | Embudo de conversión | Cohorte de postulaciones (candidato + búsqueda) iniciadas en el período; cada etapa cuenta las que la alcanzaron alguna vez; conversión y pérdida entre etapas y la mayor caída | `recruiting_gestionBusqueda` (una fila por candidato y búsqueda, restricción única) y `recruiting_historial_pipeline` (etapa nueva y anterior de cada movimiento) más la etapa actual |
-| Aceptación de ofertas | Ofertas aceptadas / ofertas realizadas × 100 | **No disponible** (ver limitaciones) |
+| Aceptación de ofertas | Ofertas aceptadas / ofertas realizadas × 100 | **Todavía sin calcular en el Dashboard** (ya hay datos en `recruiting_ofertas`; ver limitaciones) |
 | Cancelación de búsquedas | Búsquedas abiertas en el período que hoy están Canceladas o Suspendidas / búsquedas abiertas en el período × 100 | `recruiting_oportunidades.estado` y `fecha_creacion` |
 
-Etapas del embudo: **Postulados** (todas), **Entrevistas** (Entrevista RRHH o posterior), **Ofertas** (Oferta, Examen
-Médico Preocupacional o Ingreso: el Pipeline permite pasar de Entrevista Cliente a Examen Médico sin Oferta, la misma
-agrupación que la columna «Oferta» de la vista global) e **Ingresos**. Una postulación descartada o que volvió atrás
-sigue contando en lo que alcanzó. La «distribución actual» (dónde está hoy cada postulación) se muestra aparte.
+Etapas del embudo: **Postulados** (todas las de la cohorte), **Llegaron a entrevistas** (Entrevista RRHH o
+posterior; el sistema no registra que la entrevista se haya realizado), **Ofertas enviadas** (postulaciones con al menos
+una oferta registrada en `recruiting_ofertas`, Pendiente, Aceptada o Rechazada, contadas una sola vez; llegar a la etapa
+Oferta del Pipeline sin registrarla **no** cuenta) e **Ingresos** (llegaron a Ingreso según el historial; una por
+postulación; no hay fecha real de incorporación, se usa el pase a Ingreso). La cohorte es la de las postulaciones
+iniciadas en el período; su avance posterior (ofertas, ingresos) se consulta hasta hoy. Si una etapa tiene más
+postulaciones que la anterior se muestran los números reales con un aviso, sin forzarlos. Las postulaciones que
+llegaron a la etapa Oferta o más allá sin oferta registrada se informan como información histórica no verificable
+(`ofertas_historicas_sin_registro`). El desglose Pendientes / Aceptadas / Rechazadas usa la oferta más reciente de cada
+postulación. Una postulación descartada o que volvió atrás sigue contando en lo que alcanzó. La «distribución actual»
+(dónde está hoy cada postulación) se muestra aparte.
+
+### Ofertas laborales (`recruiting_ofertas`)
+
+- **Modelo `Oferta`**: `empresa_id`, `oportunidad_id` y `candidato_id` (la postulación es ese par), `fecha_envio`,
+  `estado` (Pendiente, Aceptada o Rechazada), `fecha_respuesta`, `registrado_por` y `updated_by` (email), `created_at`,
+  `updated_at` y `deleted_at`. CHECK: estado válido, respuesta no anterior al envío y respuesta presente si y solo si
+  no está Pendiente. Índice único parcial: una sola oferta Pendiente viva por postulación.
+- **Historial**: una postulación puede tener varias ofertas; una respondida no se modifica y una nueva solo se registra
+  cuando no queda ninguna Pendiente.
+- **API** (`/api/v1/recruiting`, ítem Pipeline, EXTERNOS 403): `GET /oportunidades/{id}/ofertas` (las de la búsqueda),
+  `GET` y `POST /oportunidades/{id}/candidatos/{candidato_id}/ofertas` (historial y registro; `operation_id`
+  `recruiting_ofertas_*`), `PUT /ofertas/{id}/respuesta` (Aceptada o Rechazada con la fecha).
+- **Reglas del registro**: la postulación debe estar vigente en la empresa activa; no se registra a un descartado, a un
+  candidato en Blacklist ni en una búsqueda Ganada (409); la fecha de envío no puede ser futura ni anterior a la
+  postulación (400); la de respuesta no puede ser anterior al envío ni futura (400).
+- **Pantalla**: en el Pipeline de la búsqueda, el botón «Registrar oferta» (u «Ofertas» si ya hay) de cada candidato
+  abre un modal con el candidato y la búsqueda, el registro, la respuesta y el historial; la fila muestra «Oferta:
+  Pendiente / Aceptada / Rechazada».
+- **Datos históricos**: no se cargaron ofertas de lo anterior (no hay evidencia): quedan como no verificables.
 
 ### Limitaciones del modelo de datos
 
-- **Aceptación de ofertas**: el sistema no registra ofertas ni su resultado, y la etapa «Oferta» no equivale a una
-  oferta formal (no es obligatoria ni registra la respuesta). Haría falta un registro por oferta vinculado a la
-  postulación, con fecha de la oferta, resultado (pendiente, aceptada o rechazada) y fecha de respuesta.
+- **Aceptación de ofertas**: las ofertas se registran desde que existe `recruiting_ofertas`; las anteriores no se
+  pueden reconstruir. El indicador «Aceptación de ofertas» del Dashboard todavía no se calcula con ese registro.
+- **Ingresos y vacantes**: el primer ingreso cierra la búsqueda como Ganada aunque tenga más de una vacante (`vacantes` no
+  se aplica), y no hay fecha real de incorporación: se usa el pase a Ingreso.
 - **Cancelación**: no hay historial de estados de búsqueda (ni fecha de cancelación o suspensión; `updated_at` no
   garantiza ese evento), así que no se mide cuántas se cancelaron *dentro* del período ni su evolución: el valor es el
   estado actual de las búsquedas abiertas en el período. No existe el estado «Congelada»: el que corresponde es

@@ -196,6 +196,11 @@ test('textos del embudo: transición, mayor caída y etapa anterior vacía', () 
     textoTransicion(etapa('ingresos', 'Ingresos', 0, { perdidas_desde_anterior: 0 })),
     'Sin datos: la etapa anterior no tiene postulaciones',
   )
+  // Más postulaciones que en la etapa anterior (datos históricos): se muestra la conversión real, sin pérdida
+  assert.equal(
+    textoTransicion(etapa('ingresos', 'Ingresos', 3, { conversion_desde_anterior: 300 })),
+    '300,0 % · más que en la etapa anterior (ver aviso)',
+  )
   const embudo = { mayor_caida: { desde: 'Entrevistas', hasta: 'Ofertas', perdida_porcentaje: 66.7, perdidas: 2 } }
   assert.equal(
     mensajeMayorCaida(embudo),

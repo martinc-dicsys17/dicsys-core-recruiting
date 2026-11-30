@@ -62,6 +62,11 @@ export interface Embudo {
   postulaciones_sin_historial: number
   etapas: EtapaEmbudo[]
   mayor_caida: { desde: string; hasta: string; perdida_porcentaje: number; perdidas: number } | null
+  conversion_total: number | null
+  ingresos: number
+  ofertas_desglose: { pendientes: number; aceptadas: number; rechazadas: number }
+  ofertas_historicas_sin_registro: number
+  advertencias: string[]
   distribucion_actual: { etapa: string; cantidad: number }[]
   evolucion: EmbudoMes[]
   criterio: string

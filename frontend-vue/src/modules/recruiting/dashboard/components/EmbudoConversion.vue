@@ -87,7 +87,7 @@ const mayorCaida = computed(() => mensajeMayorCaida(props.embudo))
           <!-- Transición desde la etapa anterior: conversión y pérdida -->
           <div
             v-if="textoTransicion(etapa)"
-            class="my-1.5 ml-[7.75rem] flex flex-wrap items-center gap-2 text-xs"
+            class="my-1.5 ml-[11.75rem] flex flex-wrap items-center gap-2 text-xs"
             :class="esMayorCaida(embudo, etapa) ? 'font-semibold text-accent-orange-800' : 'text-dark-500'"
             :data-testid="`embudo-transicion-${etapa.clave}`"
           >
@@ -101,7 +101,7 @@ const mayorCaida = computed(() => mensajeMayorCaida(props.embudo))
             </span>
           </div>
 
-          <div class="grid grid-cols-[7rem_1fr] items-center gap-3">
+          <div class="grid grid-cols-[11rem_1fr] items-center gap-3">
             <span class="flex items-center gap-1.5 text-sm font-semibold text-dark-800">
               <span class="h-2.5 w-2.5 shrink-0 rounded-full" :style="{ backgroundColor: COLOR_ETAPA[etapa.clave] }" aria-hidden="true"></span>
               {{ etapa.nombre }}
@@ -138,15 +138,64 @@ const mayorCaida = computed(() => mensajeMayorCaida(props.embudo))
               </span>
             </div>
           </div>
+          <!-- Desglose de las ofertas registradas: una oferta por postulación, la más reciente -->
+          <p
+            v-if="etapa.clave === 'ofertas' && etapa.cantidad > 0"
+            class="mt-1.5 ml-[11.75rem] flex flex-wrap gap-x-3 gap-y-1 text-xs text-dark-600"
+            data-testid="embudo-ofertas-desglose"
+          >
+            <span><strong class="text-amber-700">{{ embudo.ofertas_desglose.pendientes }}</strong> pendientes</span>
+            <span><strong class="text-emerald-700">{{ embudo.ofertas_desglose.aceptadas }}</strong> aceptadas</span>
+            <span><strong class="text-rose-700">{{ embudo.ofertas_desglose.rechazadas }}</strong> rechazadas</span>
+          </p>
         </li>
       </ol>
 
+      <dl class="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-3" data-testid="embudo-resumen">
+        <div class="rounded-xl bg-dark-50 px-3 py-2.5">
+          <dt class="text-xs font-semibold text-dark-500">Ingresos concretados</dt>
+          <dd class="text-xl font-extrabold text-dark-900 tabular-nums" data-testid="embudo-resumen-ingresos">
+            {{ formatoNumero(embudo.ingresos) }}
+          </dd>
+        </div>
+        <div class="rounded-xl bg-dark-50 px-3 py-2.5">
+          <dt class="text-xs font-semibold text-dark-500">Conversión total (postulados → ingresos)</dt>
+          <dd class="text-xl font-extrabold text-dark-900 tabular-nums" data-testid="embudo-resumen-total">
+            {{ formatoPorcentaje(embudo.conversion_total) }}
+          </dd>
+        </div>
+        <div class="rounded-xl bg-dark-50 px-3 py-2.5">
+          <dt class="text-xs font-semibold text-dark-500">Mayor pérdida</dt>
+          <dd class="text-sm font-bold text-accent-orange-800" data-testid="embudo-resumen-caida">
+            <template v-if="embudo.mayor_caida">{{ embudo.mayor_caida.desde }} → {{ embudo.mayor_caida.hasta }}</template>
+            <template v-else>Sin pérdidas</template>
+          </dd>
+        </div>
+      </dl>
+
       <p
         v-if="mayorCaida"
-        class="mt-5 flex items-start gap-2 rounded-xl border-l-4 border-accent-orange bg-accent-orange-50 px-3 py-2.5 text-sm font-medium text-accent-orange-800"
+        class="mt-3 flex items-start gap-2 rounded-xl border-l-4 border-accent-orange bg-accent-orange-50 px-3 py-2.5 text-sm font-medium text-accent-orange-800"
         data-testid="embudo-mayor-caida"
       >
         <TrendingDown class="mt-0.5 h-4 w-4 shrink-0" /> {{ mayorCaida }}
+      </p>
+
+      <ul v-if="embudo.advertencias.length" class="mt-3 space-y-1.5" data-testid="embudo-advertencias">
+        <li
+          v-for="aviso in embudo.advertencias"
+          :key="aviso"
+          class="flex items-start gap-2 rounded-xl bg-dark-50 px-3 py-2 text-xs leading-relaxed text-dark-600"
+        >
+          <TriangleAlert class="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent-orange-800" /> {{ aviso }}
+        </li>
+      </ul>
+
+      <p class="mt-3 text-xs text-dark-500" data-testid="embudo-nota-cohorte">
+        El porcentaje de cada etapa se calcula sobre la etapa anterior; «pérdida» son las postulaciones que no avanzaron.
+        Cada postulación (candidato + búsqueda) cuenta como un proceso, y las recientes pueden seguir avanzando: estos
+        números pueden cambiar con el tiempo. Una oferta cuenta solo si fue registrada en el Pipeline; llegar a la etapa
+        Oferta sin registrarla no la cuenta.
       </p>
     </template>
 

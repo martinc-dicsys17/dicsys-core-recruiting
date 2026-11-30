@@ -354,6 +354,50 @@ class HistorialPipeline(Base):
     )
 
 
+class Oferta(Base):
+    """
+    Oferta laboral realmente enviada a un candidato en una búsqueda (la postulación es el par oportunidad + candidato,
+    como en HistorialPipeline). Una postulación puede tener varias ofertas a lo largo del tiempo, pero a lo sumo una
+    Pendiente a la vez; las ofertas anteriores no se pisan: quedan como historial. Con esto, y no con la etapa «Oferta»
+    del Pipeline, el embudo cuenta las ofertas.
+    """
+    __tablename__ = "recruiting_ofertas"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    empresa_id = Column(UUID(as_uuid=True), ForeignKey("core_empresas.id"), nullable=False, index=True)
+    oportunidad_id = Column(UUID(as_uuid=True), ForeignKey("recruiting_oportunidades.id"), nullable=False, index=True)
+    candidato_id = Column(UUID(as_uuid=True), ForeignKey("recruiting_candidatos.id"), nullable=False, index=True)
+
+    fecha_envio = Column(Date, nullable=False)
+    # Pendiente, Aceptada o Rechazada; sin tildes ni variantes (ver CHECK)
+    estado = Column(String(20), nullable=False, default="Pendiente", server_default="Pendiente")
+    fecha_respuesta = Column(Date, nullable=True)
+
+    # Quién la registró (email, como updated_by del resto del módulo) y quién la modificó por última vez
+    registrado_por = Column(String(255), nullable=True)
+    updated_by = Column(String(255), nullable=True)
+
+    created_at = Column(DateTime, nullable=False, default=utc_now)
+    updated_at = Column(DateTime, nullable=False, default=utc_now, onupdate=utc_now)
+    deleted_at = Column(DateTime, nullable=True, default=None)
+
+    __table_args__ = (
+        Index("idx_recruiting_ofertas_postulacion", "oportunidad_id", "candidato_id"),
+        # Evita el doble registro accidental: una sola oferta Pendiente viva por postulación
+        Index(
+            "uq_recruiting_oferta_pendiente", "oportunidad_id", "candidato_id",
+            unique=True, postgresql_where=text("estado = 'Pendiente' AND deleted_at IS NULL"),
+        ),
+        CheckConstraint("estado IN ('Pendiente', 'Aceptada', 'Rechazada')", name="ck_recruiting_ofertas_estado"),
+        CheckConstraint(
+            "fecha_respuesta IS NULL OR fecha_respuesta >= fecha_envio", name="ck_recruiting_ofertas_fechas"
+        ),
+        CheckConstraint(
+            "(estado = 'Pendiente') = (fecha_respuesta IS NULL)", name="ck_recruiting_ofertas_respuesta_coherente"
+        ),
+    )
+
+
 class RecrutingConfig(Base):
     """
     Configuración parametrizable del módulo de Recruiting por empresa.

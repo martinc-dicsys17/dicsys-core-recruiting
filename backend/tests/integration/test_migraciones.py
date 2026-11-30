@@ -106,6 +106,7 @@ NACIDAS_CON_ALEMBIC = {
     "recruiting_skills",
     "recruiting_transiciones_estado",
     "recruiting_motivos_blacklist",  # 0007
+    "recruiting_ofertas",  # 0011
 }
 
 

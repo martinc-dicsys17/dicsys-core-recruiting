@@ -9,6 +9,7 @@ import type {
   CandidatoColumna,
   CandidatoPipeline,
   MotivoDescarte,
+  Oferta,
   PaginaBusquedas,
   PermisosPipeline,
   ResumenGlobal,
@@ -62,6 +63,18 @@ async function obtener<T>(ruta: string, porDefecto: string): Promise<T> {
 
 const conAlcance = (alcance: AlcanceCandidatos, separador: '?' | '&' = '?') =>
   alcance ? `${separador}alcance_candidatos=${encodeURIComponent(alcance)}` : ''
+
+/** POST o PUT con cuerpo JSON al backend; un error lleva el mensaje del backend (castellano, para mostrar tal cual). */
+async function enviarJson<T>(metodo: 'POST' | 'PUT', ruta: string, cuerpo: unknown, porDefecto: string): Promise<T> {
+  const respuesta = await enviar(`${API}${ruta}`, {
+    method: metodo,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(cuerpo),
+  })
+  const datos = await leerJson(respuesta)
+  if (!respuesta.ok) throw new ErrorApi(mensajeDe(datos, porDefecto), respuesta.status)
+  return datos as T
+}
 
 /**
  * Resultado de mover, descartar o reingresar. `ok: false` lleva el mensaje del backend (o el de Flask). Un error de red
@@ -119,6 +132,28 @@ export const pipelineRepository = {
     if (!Array.isArray(motivos) || motivos.length === 0) throw new ErrorApi('Respuesta sin motivos', 200)
     return motivos
   },
+
+  /** Ofertas registradas en la búsqueda (para marcar el estado de cada candidato). */
+  ofertasDeBusqueda: (busquedaId: string) =>
+    obtener<Oferta[]>(`/oportunidades/${busquedaId}/ofertas`, 'No se pudieron consultar las ofertas.'),
+
+  /** Registra una oferta enviada (nace Pendiente). */
+  registrarOferta: (busquedaId: string, candidatoId: string, fechaEnvio: string) =>
+    enviarJson<Oferta>(
+      'POST',
+      `/oportunidades/${busquedaId}/candidatos/${candidatoId}/ofertas`,
+      { fecha_envio: fechaEnvio },
+      'No se pudo registrar la oferta.',
+    ),
+
+  /** Marca una oferta Pendiente como Aceptada o Rechazada. */
+  responderOferta: (ofertaId: string, estado: 'Aceptada' | 'Rechazada', fechaRespuesta: string) =>
+    enviarJson<Oferta>(
+      'PUT',
+      `/ofertas/${ofertaId}/respuesta`,
+      { estado, fecha_respuesta: fechaRespuesta },
+      'No se pudo registrar la respuesta.',
+    ),
 
   /** Mueve de etapa, descarta o reingresa; con archivo, lo adjunta a la etapa (multipart). */
   async cambiarEtapa(

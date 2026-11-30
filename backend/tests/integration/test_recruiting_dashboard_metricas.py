@@ -17,6 +17,7 @@ from backend.modules.recruiting.models import (
     Candidato,
     GestionBusqueda,
     HistorialPipeline,
+    Oferta,
     RecruitingNivelSeniority,
     Solicitud,
 )
@@ -133,6 +134,22 @@ class Datos:
                 )
             )
             anterior = etapa
+
+    def oferta(self, postulacion, *, estado="Pendiente", envio=date(2026, 12, 10), respuesta=None, borrada=False):
+        """Una oferta registrada de la postulación (las respondidas llevan su fecha de respuesta)."""
+        if estado != "Pendiente" and respuesta is None:
+            respuesta = envio + timedelta(days=2)
+        return self._guardar(
+            Oferta(
+                empresa_id=postulacion.empresa_id,
+                oportunidad_id=postulacion.oportunidad_id,
+                candidato_id=postulacion.candidato_id,
+                fecha_envio=envio,
+                estado=estado,
+                fecha_respuesta=respuesta,
+                deleted_at=datetime(2026, 12, 11) if borrada else None,
+            )
+        )
 
     def ingreso(self, busqueda, cuando):
         """El pase a Ingreso que cierra la búsqueda, con su postulación."""
@@ -398,7 +415,9 @@ def test_embudo_por_cohorte_con_historial(db_session, empresa, admin, datos):
     busqueda = datos.busqueda()
     datos.postulacion(busqueda)  # sigue en Candidato
     datos.movimientos(datos.postulacion(busqueda, etapa="Entrevista Líder Dicsys"), *FLUJO[1:4])
-    datos.movimientos(datos.postulacion(busqueda, etapa="Ingreso"), *FLUJO[1:])
+    ingresada = datos.postulacion(busqueda, etapa="Ingreso")
+    datos.movimientos(ingresada, *FLUJO[1:])
+    datos.oferta(ingresada, estado="Aceptada")  # enviada en diciembre: la cohorte sigue siendo la de noviembre
     descartada = datos.postulacion(busqueda, etapa="Descartados", estado="Descartado")
     datos.movimientos(descartada, "Screening", "Entrevista RRHH", "Descartados")
 
@@ -414,11 +433,94 @@ def test_embudo_por_cohorte_con_historial(db_session, empresa, admin, datos):
     assert etapas["ingresos"].porcentaje_del_inicio == 25.0
     assert etapas["postulados"].conversion_desde_anterior is None
     assert embudo.mayor_caida.model_dump() == {
-        "desde": "Entrevistas",
-        "hasta": "Ofertas",
+        "desde": "Llegaron a entrevistas",
+        "hasta": "Ofertas enviadas",
         "perdida_porcentaje": 66.7,
         "perdidas": 2,
     }
+    assert embudo.conversion_total == 25.0 and embudo.ingresos == 1
+    assert embudo.ofertas_desglose.model_dump() == {"pendientes": 0, "aceptadas": 1, "rechazadas": 0}
+    assert embudo.ofertas_historicas_sin_registro == 0 and embudo.advertencias == []
+    # Una postulación de noviembre con oferta en diciembre no aparece en la cohorte de diciembre
+    diciembre = _metricas(db_session, empresa, admin, periodo="2026-12").embudo
+    assert diciembre.postulaciones == 0 and all(e.cantidad == 0 for e in diciembre.etapas)
+
+
+def test_llegar_a_la_etapa_oferta_o_a_examen_medico_sin_oferta_registrada_no_cuenta_como_oferta(
+    db_session, empresa, admin, datos
+):
+    busqueda = datos.busqueda()
+    en_oferta = datos.postulacion(busqueda, etapa="Oferta")
+    datos.movimientos(en_oferta, *FLUJO[1:7])
+    salto = datos.postulacion(busqueda, etapa="Examen Médico Preocupacional")  # Entrevista Cliente → Examen Médico
+    datos.movimientos(salto, *FLUJO[1:6], "Examen Médico Preocupacional")
+
+    embudo = _metricas(db_session, empresa, admin, periodo="2026-11").embudo
+    etapas = _etapas(embudo)
+
+    assert etapas["entrevistas"].cantidad == 2 and etapas["ofertas"].cantidad == 0
+    assert embudo.ofertas_historicas_sin_registro == 2
+    assert any("2 de estas postulaciones llegaron a la etapa Oferta" in a for a in embudo.advertencias)
+
+
+def test_varias_ofertas_de_una_postulacion_cuentan_una_sola_vez_y_el_desglose_usa_la_mas_reciente(
+    db_session, empresa, admin, datos
+):
+    busqueda = datos.busqueda()
+    ana = datos.postulacion(busqueda)
+    datos.movimientos(ana, *FLUJO[1:7])
+    datos.oferta(ana, estado="Rechazada", envio=date(2026, 11, 10))
+    datos.oferta(ana, estado="Pendiente", envio=date(2026, 11, 20))
+    borrada = datos.postulacion(busqueda)
+    datos.movimientos(borrada, *FLUJO[1:7])
+    datos.oferta(borrada, borrada=True)  # una oferta dada de baja no cuenta
+
+    embudo = _metricas(db_session, empresa, admin, periodo="2026-11").embudo
+
+    assert _etapas(embudo)["ofertas"].cantidad == 1
+    assert embudo.ofertas_desglose.model_dump() == {"pendientes": 1, "aceptadas": 0, "rechazadas": 0}
+    assert embudo.ofertas_historicas_sin_registro == 1
+
+
+def test_mas_ingresos_que_ofertas_muestra_los_numeros_reales_con_advertencia(db_session, empresa, admin, datos):
+    """Ingresos anteriores al registro de ofertas: no se fuerza el embudo a decrecer."""
+    busqueda = datos.busqueda()
+    ingresada = datos.postulacion(busqueda, etapa="Ingreso")
+    datos.movimientos(ingresada, *FLUJO[1:])
+
+    embudo = _metricas(db_session, empresa, admin, periodo="2026-11").embudo
+    etapas = _etapas(embudo)
+
+    assert (etapas["ofertas"].cantidad, etapas["ingresos"].cantidad) == (0, 1)
+    assert etapas["ingresos"].conversion_desde_anterior is None  # sin ofertas no hay con qué dividir
+    assert etapas["ingresos"].perdidas_desde_anterior is None
+    assert any("«Ingresos» tiene más postulaciones que «Ofertas enviadas»" in a for a in embudo.advertencias)
+
+
+def test_las_ofertas_respetan_los_filtros_y_la_empresa(db_session, empresa, admin, datos, data_factory):
+    senior = datos.busqueda(seniority="Senior", area="Operaciones / IT")
+    junior = datos.busqueda(seniority="Junior", area="Calidad")
+    for busqueda in (senior, junior):
+        p = datos.postulacion(busqueda)
+        datos.movimientos(p, *FLUJO[1:7])
+        datos.oferta(p)
+    otra = data_factory.empresa()
+    ajena = Datos(db_session, otra)
+    p_ajena = ajena.postulacion(ajena.busqueda())
+    ajena.movimientos(p_ajena, *FLUJO[1:7])
+    ajena.oferta(p_ajena)
+
+    todas = _etapas(_metricas(db_session, empresa, admin, periodo="2026-11").embudo)
+    solo_senior = _etapas(_metricas(db_session, empresa, admin, periodo="2026-11", seniority="Senior").embudo)
+    solo_calidad = _etapas(_metricas(db_session, empresa, admin, periodo="2026-11", area="Calidad").embudo)
+
+    assert todas["ofertas"].cantidad == 2
+    assert solo_senior["ofertas"].cantidad == 1 and solo_calidad["ofertas"].cantidad == 1
+
+
+def test_embudo_sin_postulaciones_no_tiene_resumen_ni_advertencias(db_session, empresa, admin):
+    embudo = _metricas(db_session, empresa, admin, periodo="2026-11").embudo
+    assert embudo.conversion_total is None and embudo.ingresos == 0 and embudo.advertencias == []
 
 
 def test_el_embudo_no_duplica_postulaciones(db_session, empresa, admin, datos):
@@ -442,6 +544,9 @@ def test_quien_retrocede_o_es_descartado_sigue_contando_en_lo_que_alcanzo(db_ses
     datos.movimientos(retrocedio, "Descartados", "Entrevista RRHH", desde=NOVIEMBRE + timedelta(days=10))  # ...y volvió
     descartado_en_oferta = datos.postulacion(busqueda, etapa="Descartados", estado="Descartado")
     datos.movimientos(descartado_en_oferta, *FLUJO[1:7], "Descartados")
+    # Las dos recibieron una oferta registrada: siguen contando aunque después volvieran atrás o las descartaran
+    datos.oferta(retrocedio, estado="Rechazada")
+    datos.oferta(descartado_en_oferta, estado="Rechazada")
 
     etapas = _etapas(_metricas(db_session, empresa, admin, periodo="2026-11").embudo)
 
@@ -512,7 +617,7 @@ def test_la_aceptacion_de_ofertas_no_se_inventa(db_session, empresa, admin, dato
 
     assert ofertas.disponible is False
     assert ofertas.tasa is None and ofertas.ofertas_realizadas is None and ofertas.ofertas_aceptadas is None
-    assert "Falta el registro de ofertas" in ofertas.motivo_no_disponible and ofertas.dato_necesario
+    assert "Todavía no se calcula" in ofertas.motivo_no_disponible and ofertas.dato_necesario
 
 
 # --- 4.4 Cancelación --------------------------------------------------------------------------------------------------

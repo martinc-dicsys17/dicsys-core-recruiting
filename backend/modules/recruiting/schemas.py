@@ -185,6 +185,14 @@ class RMEmbudoMes(BaseModel):
     ingresos: int
 
 
+class RMOfertasDesglose(BaseModel):
+    """Estado de la oferta más reciente de cada postulación que tiene ofertas registradas."""
+
+    pendientes: int = 0
+    aceptadas: int = 0
+    rechazadas: int = 0
+
+
 class RMEmbudo(BaseModel):
     conversion_disponible: bool
     motivo_no_disponible: Optional[str] = None
@@ -194,6 +202,15 @@ class RMEmbudo(BaseModel):
     )
     etapas: List[RMEtapaEmbudo]
     mayor_caida: Optional[RMMayorCaida] = None
+    conversion_total: Optional[float] = Field(None, description="Ingresos / postulados × 100")
+    ingresos: int = Field(0, description="Postulaciones de la cohorte que alcanzaron Ingreso (una por postulación)")
+    ofertas_desglose: RMOfertasDesglose = Field(default_factory=RMOfertasDesglose)
+    ofertas_historicas_sin_registro: int = Field(
+        0,
+        description="Postulaciones que llegaron a la etapa Oferta o más allá sin una oferta registrada: información "
+        "histórica no verificable que no cuenta como oferta",
+    )
+    advertencias: List[str] = Field(default_factory=list, description="Avisos de calidad de datos, en lenguaje llano")
     distribucion_actual: List[RMDistribucionEtapa] = Field(
         ..., description="Etapa en la que está hoy cada postulación del período (no es lo que alcanzó)"
     )
@@ -1301,6 +1318,38 @@ class EtapaArchivoResponse(BaseModel):
     created_at: datetime
     created_by: Optional[str] = None
     download_url: str
+
+
+class OfertaCrear(BaseModel):
+    """Registrar una oferta enviada. Nace Pendiente; el estado no lo manda el cliente."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    fecha_envio: date = Field(..., description="Fecha en que se envió la oferta (no puede ser futura)")
+
+
+class OfertaResponder(BaseModel):
+    """Respuesta del candidato a una oferta Pendiente."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    estado: Literal["Aceptada", "Rechazada"]
+    fecha_respuesta: date = Field(..., description="No puede ser anterior al envío ni futura")
+
+
+class OfertaResponse(BaseModel):
+    id: uuid.UUID
+    oportunidad_id: uuid.UUID
+    candidato_id: uuid.UUID
+    fecha_envio: date
+    estado: Literal["Pendiente", "Aceptada", "Rechazada"]
+    fecha_respuesta: Optional[date] = None
+    registrado_por: Optional[str] = None
+    updated_by: Optional[str] = None
+    created_at: datetime
+    updated_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
 
 
 class HistorialPipelineItem(BaseModel):

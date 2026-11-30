@@ -32,6 +32,7 @@ from backend.modules.recruiting.models import (
     Candidato,
     GestionBusqueda,
     HistorialPipeline,
+    Oferta,
     RecruitingNivelSeniority,
     Solicitud,
     fecha_hoy,
@@ -52,6 +53,7 @@ from backend.modules.recruiting.schemas import (
     RMGerencial,
     RMIngresosMes,
     RMMayorCaida,
+    RMOfertasDesglose,
     RMOpciones,
     RMPeriodo,
     RMTiempoCierre,
@@ -85,15 +87,27 @@ ORDEN_INGRESO = ORDEN_ETAPA["Ingreso"]
 # haber pasado por la anterior, salvo los saltos permitidos (Entrevista Cliente → Examen Médico saltea Oferta).
 ETAPAS_EMBUDO = (
     ("postulados", "Postulados", "Postulaciones (candidato + búsqueda) iniciadas en el período.", 0),
-    ("entrevistas", "Entrevistas", "Alcanzaron Entrevista RRHH o una etapa posterior.", ORDEN_ENTREVISTA),
+    (
+        "entrevistas",
+        "Llegaron a entrevistas",
+        "Alcanzaron Entrevista RRHH o una etapa posterior. El sistema no registra si la entrevista se realizó: "
+        "cuenta a quien llegó a esa etapa.",
+        ORDEN_ENTREVISTA,
+    ),
     (
         "ofertas",
-        "Ofertas",
-        "Alcanzaron la etapa final del proceso: Oferta, Examen Médico Preocupacional o Ingreso (el Pipeline permite "
-        "pasar de Entrevista Cliente a Examen Médico sin la etapa Oferta).",
-        ORDEN_OFERTA,
+        "Ofertas enviadas",
+        "Postulaciones con al menos una oferta registrada (Pendiente, Aceptada o Rechazada), contadas una sola vez "
+        "aunque tengan más de una. Llegar a la etapa Oferta del Pipeline sin registrar la oferta no cuenta.",
+        None,
     ),
-    ("ingresos", "Ingresos", "Alcanzaron Ingreso.", ORDEN_INGRESO),
+    (
+        "ingresos",
+        "Ingresos",
+        "Postulaciones que llegaron a la etapa Ingreso del Pipeline, una por postulación. El sistema no guarda la "
+        "fecha real de incorporación a la organización: se usa el momento del pase a Ingreso.",
+        ORDEN_INGRESO,
+    ),
 )
 
 CRITERIO_CIERRE = (
@@ -105,13 +119,17 @@ CRITERIO_EMBUDO = (
     "Cohorte de postulaciones (candidato + búsqueda) iniciadas en el período, contadas una vez cada una. Cada etapa "
     "cuenta las que la alcanzaron alguna vez según el historial de movimientos del Pipeline y la etapa actual: una "
     "postulación descartada o que volvió a una etapa anterior sigue contando en las etapas que alcanzó. Las "
-    "postulaciones recientes pueden seguir avanzando, así que la conversión de un período en curso puede subir."
+    "postulaciones recientes pueden seguir avanzando, así que la conversión de un período en curso puede subir. Las "
+    "ofertas son la excepción: salen de las ofertas registradas, no de la etapa del Pipeline."
 )
 CRITERIO_ACEPTACION = "Ofertas aceptadas / ofertas realizadas en el período × 100 (las pendientes de respuesta cuentan en el denominador)."
-MOTIVO_SIN_OFERTAS = "Falta el registro de ofertas: todavía no se registra si fueron aceptadas o rechazadas."
+MOTIVO_SIN_OFERTAS = (
+    "Todavía no se calcula: el registro de ofertas es reciente y las ofertas anteriores no quedaron registradas, así "
+    "que no hay base confiable para medir cuántas se aceptan."
+)
 DATO_NECESARIO_OFERTAS = (
-    "Un registro por oferta realizada, vinculado a la postulación (candidato + búsqueda), con la fecha de la oferta, "
-    "su resultado (pendiente, aceptada o rechazada) y la fecha de respuesta."
+    "Se cargan desde el Pipeline («Registrar oferta»), con su fecha de envío, su resultado (pendiente, aceptada o "
+    "rechazada) y la fecha de respuesta. El indicador va a medirse cuando haya ofertas registradas suficientes."
 )
 CRITERIO_CANCELACION = (
     "Búsquedas abiertas en el período (fecha de apertura) que hoy están Canceladas o Suspendidas, sobre el total de "
@@ -127,6 +145,14 @@ CRITERIO_VOLUMEN = (
 CRITERIO_INGRESOS = (
     "Personas que pasaron a Ingreso, por mes del primer pase registrado en el historial del Pipeline; cada "
     "postulación (candidato + búsqueda) cuenta una vez."
+)
+ADVERTENCIA_OFERTAS_HISTORICAS = (
+    "{n} de estas postulaciones llegaron a la etapa Oferta (o más allá) sin tener una oferta registrada. Son información "
+    "histórica no verificable: no sabemos si se envió una oferta, así que no cuentan como ofertas."
+)
+ADVERTENCIA_INCONSISTENCIA = (
+    "«{etapa}» tiene más postulaciones que «{anterior}». Suele deberse a datos históricos incompletos (por ejemplo, "
+    "ingresos de antes de que se registraran las ofertas). Los números se muestran tal cual, sin corregirlos."
 )
 MOTIVO_EMBUDO_SIN_HISTORIAL = (
     "Las postulaciones del período cambiaron de etapa sin dejar historial de movimientos, así que no se puede saber "
@@ -456,6 +482,14 @@ class MetricasDashboardService:
             .group_by(HistorialPipeline.oportunidad_id, HistorialPipeline.candidato_id)
             .subquery()
         )
+        # Estado de la oferta más reciente de cada postulación (una fila por candidato y búsqueda, sin duplicar el join)
+        ofertas = (
+            select(Oferta.oportunidad_id.label("oportunidad_id"), Oferta.candidato_id.label("candidato_id"), Oferta.estado.label("estado"))
+            .where(Oferta.empresa_id == empresa_id, Oferta.deleted_at.is_(None))
+            .distinct(Oferta.oportunidad_id, Oferta.candidato_id)
+            .order_by(Oferta.oportunidad_id, Oferta.candidato_id, Oferta.fecha_envio.desc(), Oferta.created_at.desc())
+            .subquery()
+        )
         actual = _orden(GestionBusqueda.etapa_actual, mapa)
         # Sin historial, solo es confiable la postulación que nunca se movió (sigue en Candidato). Si cambió de etapa
         # sin dejar movimientos, no se sabe qué alcanzó: queda fuera de la conversión y se informa.
@@ -480,7 +514,14 @@ class MetricasDashboardService:
                 func.count().label("total"),
                 func.count().filter(confiable).label("postulados"),
                 alcanzaron(ORDEN_ENTREVISTA).label("entrevistas"),
-                alcanzaron(ORDEN_OFERTA).label("ofertas"),
+                func.count().filter(and_(confiable, ofertas.c.estado.isnot(None))).label("ofertas"),
+                func.count().filter(and_(confiable, ofertas.c.estado == "Pendiente")).label("ofertas_pendientes"),
+                func.count().filter(and_(confiable, ofertas.c.estado == "Aceptada")).label("ofertas_aceptadas"),
+                func.count().filter(and_(confiable, ofertas.c.estado == "Rechazada")).label("ofertas_rechazadas"),
+                # Llegaron a la etapa Oferta (o más) sin oferta registrada: histórico no verificable
+                func.count()
+                .filter(and_(confiable, ofertas.c.estado.is_(None), alcanzada >= ORDEN_OFERTA))
+                .label("historicas_sin_oferta"),
                 alcanzaron(ORDEN_INGRESO).label("ingresos"),
             )
             .select_from(GestionBusqueda)
@@ -491,6 +532,13 @@ class MetricasDashboardService:
                 and_(
                     historial.c.oportunidad_id == GestionBusqueda.oportunidad_id,
                     historial.c.candidato_id == GestionBusqueda.candidato_id,
+                ),
+            )
+            .outerjoin(
+                ofertas,
+                and_(
+                    ofertas.c.oportunidad_id == GestionBusqueda.oportunidad_id,
+                    ofertas.c.candidato_id == GestionBusqueda.candidato_id,
                 ),
             )
             .where(*cohorte)
@@ -508,13 +556,25 @@ class MetricasDashboardService:
 
         por_mes = {_clave_mes(f.mes): f for f in filas}
         total = sum(f.total for f in filas)
-        totales = {clave: sum(getattr(f, clave) for f in filas) for clave, *_ in ETAPAS_EMBUDO}
+        totales = {
+            clave: sum(getattr(f, clave) for f in filas)
+            for clave in (
+                *(c for c, *_ in ETAPAS_EMBUDO),
+                "ofertas_pendientes",
+                "ofertas_aceptadas",
+                "ofertas_rechazadas",
+                "historicas_sin_oferta",
+            )
+        }
         sin_historial = total - totales["postulados"]
         disponible = not (total and not totales["postulados"])
 
         etapas: list[RMEtapaEmbudo] = []
         mayor: RMMayorCaida | None = None
+        advertencias: list[str] = []
         if disponible:
+            if totales["historicas_sin_oferta"]:
+                advertencias.append(ADVERTENCIA_OFERTAS_HISTORICAS.format(n=totales["historicas_sin_oferta"]))
             anterior = None
             for clave, nombre, descripcion, _ in ETAPAS_EMBUDO:
                 cantidad = totales[clave]
@@ -527,16 +587,20 @@ class MetricasDashboardService:
                 )
                 if anterior is not None:
                     etapa.conversion_desde_anterior = _pct(cantidad, anterior.cantidad)
-                    etapa.perdidas_desde_anterior = anterior.cantidad - cantidad
-                    etapa.perdida_desde_anterior = _pct(anterior.cantidad - cantidad, anterior.cantidad)
-                    perdida = etapa.perdida_desde_anterior
-                    if perdida and (mayor is None or perdida > mayor.perdida_porcentaje):
-                        mayor = RMMayorCaida(
-                            desde=anterior.nombre,
-                            hasta=nombre,
-                            perdida_porcentaje=perdida,
-                            perdidas=etapa.perdidas_desde_anterior,
-                        )
+                    if cantidad > anterior.cantidad:
+                        # Inconsistencia (típica en datos históricos): se muestran los números reales, sin pérdida
+                        advertencias.append(ADVERTENCIA_INCONSISTENCIA.format(etapa=nombre, anterior=anterior.nombre))
+                    else:
+                        etapa.perdidas_desde_anterior = anterior.cantidad - cantidad
+                        etapa.perdida_desde_anterior = _pct(anterior.cantidad - cantidad, anterior.cantidad)
+                        perdida = etapa.perdida_desde_anterior
+                        if perdida and (mayor is None or perdida > mayor.perdida_porcentaje):
+                            mayor = RMMayorCaida(
+                                desde=anterior.nombre,
+                                hasta=nombre,
+                                perdida_porcentaje=perdida,
+                                perdidas=etapa.perdidas_desde_anterior,
+                            )
                 etapas.append(etapa)
                 anterior = etapa
 
@@ -547,6 +611,17 @@ class MetricasDashboardService:
             postulaciones_sin_historial=sin_historial,
             etapas=etapas,
             mayor_caida=mayor,
+            conversion_total=_pct(totales["ingresos"], totales["postulados"]) if disponible else None,
+            ingresos=totales["ingresos"] if disponible else 0,
+            ofertas_desglose=RMOfertasDesglose(
+                pendientes=totales["ofertas_pendientes"],
+                aceptadas=totales["ofertas_aceptadas"],
+                rechazadas=totales["ofertas_rechazadas"],
+            )
+            if disponible
+            else RMOfertasDesglose(),
+            ofertas_historicas_sin_registro=totales["historicas_sin_oferta"] if disponible else 0,
+            advertencias=advertencias,
             distribucion_actual=MetricasDashboardService._distribucion(distribucion) if total else [],
             evolucion=[
                 RMEmbudoMes(

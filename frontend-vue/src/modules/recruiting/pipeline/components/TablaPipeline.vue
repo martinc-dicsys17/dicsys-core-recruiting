@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { ArrowRight, CheckCircle, Clock, Phone, RotateCcw, RotateCw, UserPlus, Users, UserX } from '@lucide/vue'
+import { ArrowRight, CheckCircle, Clock, FileText, Phone, RotateCcw, RotateCw, UserPlus, Users, UserX } from '@lucide/vue'
 import { computed } from 'vue'
 
 import { casoDeFila, estiloEtapa, normalizarEtapaNombre } from '../etapas'
+import { ultimaOferta } from '../composables/useOfertas'
 import { idCandidato } from '../movimientos'
 import { iniciales } from '../presentacion'
-import type { CandidatoPipeline } from '../types'
+import type { CandidatoPipeline, Oferta } from '../types'
 
 /**
  * «Seguimiento de Candidatos en Proceso»: la tabla del Pipeline de una búsqueda con las acciones de cada candidato
@@ -19,6 +20,9 @@ const props = defineProps<{
   ganada: boolean
   puedeMoverDescartar: boolean
   puedeAsignarCandidatos: boolean
+  /** Ofertas registradas de la búsqueda; el grupo EXTERNOS no las ve ni las registra. */
+  ofertas: Oferta[]
+  puedeVerOfertas: boolean
   /** «volver» (ya codificado) para la ficha del candidato: la dirección de esta pantalla sin el filtro de etapa. */
   volverCandidato: string
   /** «volver» (ya codificado) para Agregar Candidato: la dirección de esta pantalla. */
@@ -29,6 +33,7 @@ const emit = defineEmits<{
   mover: [candidato: CandidatoPipeline]
   descartar: [candidato: CandidatoPipeline]
   reingresar: [candidato: CandidatoPipeline]
+  ofertas: [candidato: CandidatoPipeline]
   verTodas: []
 }>()
 
@@ -51,6 +56,12 @@ const tituloDescartar = computed(() =>
       ? 'Descartar candidato de la búsqueda'
       : 'No tenés permiso para descartar',
 )
+const estadoOferta = (c: CandidatoPipeline) => ultimaOferta(props.ofertas, idCandidato(c))?.estado
+const ESTILO_OFERTA: Record<string, string> = {
+  Pendiente: 'text-amber-700',
+  Aceptada: 'text-emerald-700',
+  Rechazada: 'text-rose-700',
+}
 const SIN_ACCION = 'opacity-50 cursor-not-allowed pointer-events-none'
 const BOTON_DETALLES =
   'inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-dark-700 bg-dark-50 hover:bg-dark-100 border border-dark-200 rounded-lg transition-colors cursor-pointer'
@@ -135,6 +146,13 @@ const BOTON_DETALLES =
                   <span class="w-1.5 h-1.5 rounded-full flex-shrink-0" :class="estiloEtapa(cand.etapa_actual, cand.estado).dot"></span>
                   <span>{{ normalizarEtapaNombre(cand.etapa_actual) }}</span>
                 </span>
+                <span
+                  v-if="puedeVerOfertas && estadoOferta(cand)"
+                  class="text-[11px] leading-5 font-semibold mt-1"
+                  :class="ESTILO_OFERTA[estadoOferta(cand) ?? '']"
+                  data-testid="oferta-fila"
+                  >{{ 'Oferta: ' + estadoOferta(cand) }}</span
+                >
                 <span v-if="cand.motivo_descarte" class="text-[11px] leading-5 text-rose-600 italic mt-1 line-clamp-1" :title="cand.motivo_descarte">{{
                   'Motivo: ' + cand.motivo_descarte
                 }}</span>
@@ -165,6 +183,20 @@ const BOTON_DETALLES =
                   <span>Ver Detalles</span>
                 </a>
 
+                <!-- Registrar oferta / ver sus ofertas -->
+                <button
+                  v-if="puedeVerOfertas"
+                  type="button"
+                  data-testid="ofertas"
+                  :disabled="cand.es_anonimo"
+                  title="Registrar la oferta enviada y su respuesta, y ver el historial de ofertas"
+                  :class="[BOTON_DETALLES, cand.es_anonimo ? SIN_ACCION : '']"
+                  @click="emit('ofertas', cand)"
+                >
+                  <FileText class="w-3.5 h-3.5" />
+                  <span>{{ estadoOferta(cand) ? 'Ofertas' : 'Registrar oferta' }}</span>
+                </button>
+
                 <!-- Botón Secundario / Alerta: Descartar -->
                 <button
                   type="button"
@@ -187,6 +219,16 @@ const BOTON_DETALLES =
                   <CheckCircle class="w-3.5 h-3.5" />
                   <span>Ingreso Confirmado</span>
                 </span>
+                <button
+                  v-if="puedeVerOfertas && estadoOferta(cand)"
+                  type="button"
+                  data-testid="ofertas"
+                  :class="BOTON_DETALLES"
+                  @click="emit('ofertas', cand)"
+                >
+                  <FileText class="w-3.5 h-3.5" />
+                  <span>Ofertas</span>
+                </button>
                 <a v-show="!cand.es_anonimo" :href="enlaceDetalle(cand)" title="Ver historial de estados y fechas del candidato" :class="BOTON_DETALLES">
                   <Clock class="w-3.5 h-3.5" />
                   <span>Ver Detalles</span>

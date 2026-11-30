@@ -130,4 +130,19 @@ export interface DatosAvance {
   archivo: File | null
 }
 
+/** Oferta laboral registrada de una postulación (`OfertaResponse`). */
+export type EstadoOferta = 'Pendiente' | 'Aceptada' | 'Rechazada'
+export interface Oferta {
+  id: string
+  oportunidad_id: string
+  candidato_id: string
+  fecha_envio: string
+  estado: EstadoOferta
+  fecha_respuesta: string | null
+  registrado_por: string | null
+  updated_by: string | null
+  created_at: string
+  updated_at: string
+}
+
 export type TipoToast = 'success' | 'warning'

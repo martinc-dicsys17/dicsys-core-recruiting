@@ -9,8 +9,10 @@ import EtapasProceso from './components/EtapasProceso.vue'
 import FiltrosPipeline from './components/FiltrosPipeline.vue'
 import ModalDescartar from './components/ModalDescartar.vue'
 import ModalMoverEtapa from './components/ModalMoverEtapa.vue'
+import ModalOfertas from './components/ModalOfertas.vue'
 import ModalReingresar from './components/ModalReingresar.vue'
 import TablaPipeline from './components/TablaPipeline.vue'
+import { ofertasDe, useOfertas } from './composables/useOfertas'
 import { usePermisosPipeline } from './composables/usePermisosPipeline'
 import { useCambiarEtapa, usePipelineBusqueda, type VariablesCambio } from './composables/usePipelineBusqueda'
 import { estadoAlAvanzar, filtrarPorEtapa, normalizarEtapaNombre, obtenerSiguienteEtapa } from './etapas'
@@ -32,6 +34,9 @@ const { busqueda, candidatos } = usePipelineBusqueda(id, alcance)
 const { cambiar, marcarGanada } = useCambiarEtapa(id, alcance)
 
 const op = computed(() => busqueda.data.value)
+// Ofertas: las ve y registra quien puede operar el Pipeline (no el grupo EXTERNOS); el backend lo valida igual.
+const puedeVerOfertas = computed(() => permisos.value.puede_mover_descartar)
+const { ofertas, registrar: registrarOferta, responder: responderOferta } = useOfertas(id, puedeVerOfertas)
 const lista = computed<CandidatoPipeline[]>(() => candidatos.data.value ?? [])
 const errorCandidatos = computed(() =>
   candidatos.isError.value ? candidatos.error.value?.message || ERROR_PIPELINE : null,
@@ -93,7 +98,7 @@ onBeforeUnmount(() => clearTimeout(temporizador))
 const recargar = (demora: number) => setTimeout(() => window.location.reload(), demora)
 
 // ---- Modales ----
-type Modal = 'mover' | 'descartar' | 'reingresar'
+type Modal = 'mover' | 'descartar' | 'reingresar' | 'ofertas'
 const modal = ref<Modal | null>(null)
 const seleccionado = ref<CandidatoPipeline | null>(null)
 const guardando = ref(false)
@@ -183,6 +188,38 @@ function confirmarReingreso(motivo: string): void {
   )
 }
 
+// ---- Ofertas: registrar y responder (el modal sigue abierto para ver el resultado en el historial) ----
+const ofertasDelSeleccionado = computed(() =>
+  seleccionado.value ? ofertasDe(ofertas.value, idCandidato(seleccionado.value)) : [],
+)
+
+async function guardarOferta(accion: () => Promise<unknown>, exito: string): Promise<void> {
+  guardando.value = true
+  try {
+    await accion()
+    notificar(exito)
+  } catch (error) {
+    notificar((error as Error).message || 'No se pudo guardar la oferta.', 'warning')
+  } finally {
+    guardando.value = false
+  }
+}
+
+function confirmarOferta(fechaEnvio: string): void {
+  const candidato = seleccionado.value
+  if (!candidato) return
+  void guardarOferta(
+    () => registrarOferta.mutateAsync({ candidatoId: idCandidato(candidato), fechaEnvio }),
+    `Se registró la oferta enviada a ${candidato.nombre}. Quedó Pendiente de respuesta.`,
+  )
+}
+
+const confirmarRespuesta = (ofertaId: string, estado: 'Aceptada' | 'Rechazada', fechaRespuesta: string): void =>
+  void guardarOferta(
+    () => responderOferta.mutateAsync({ ofertaId, estado, fechaRespuesta }),
+    `La oferta quedó ${estado.toLowerCase()}.`,
+  )
+
 const cerrarModal = () => (modal.value = null)
 </script>
 
@@ -244,11 +281,14 @@ const cerrarModal = () => (modal.value = null)
         :ganada="ganada"
         :puede-mover-descartar="puedeMoverDescartar"
         :puede-asignar-candidatos="puedeAsignarCandidatos"
+        :ofertas="ofertas"
+        :puede-ver-ofertas="puedeVerOfertas"
         :volver-candidato="volverCandidato"
         :volver-actual="volverActual"
         @mover="abrir('mover', $event)"
         @descartar="abrir('descartar', $event)"
         @reingresar="abrir('reingresar', $event)"
+        @ofertas="abrir('ofertas', $event)"
         @ver-todas="etapaFiltro = 'Todas'"
       />
     </template>
@@ -266,6 +306,17 @@ const cerrarModal = () => (modal.value = null)
       :guardando="guardando"
       @cerrar="cerrarModal"
       @confirmar="confirmarDescarte"
+    />
+    <ModalOfertas
+      v-if="modal === 'ofertas' && seleccionado && op"
+      :candidato="seleccionado"
+      :busqueda="`${op.titulo || ''}${op.cliente ? ' · ' + op.cliente : ''}`"
+      :ofertas="ofertasDelSeleccionado"
+      :guardando="guardando"
+      :puede-operar="!ganada"
+      @cerrar="cerrarModal"
+      @registrar="confirmarOferta"
+      @responder="confirmarRespuesta"
     />
     <ModalReingresar
       v-if="modal === 'reingresar' && seleccionado"
