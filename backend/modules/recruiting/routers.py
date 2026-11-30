@@ -11,7 +11,9 @@ from urllib.parse import quote
 from typing import Annotated, List, Literal, Optional
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
 from backend.core.errores import responde
@@ -184,6 +186,9 @@ async def obtener_dashboard(
 async def obtener_manager_dashboard(
     fecha_desde: Optional[date] = Query(None),
     fecha_hasta: Optional[date] = Query(None),
+    periodo: Optional[str] = Query(None, max_length=8, description="El mismo formato que el del dashboard de métricas"),
+    area: Optional[str] = Query(None, max_length=150),
+    seniority: Optional[str] = Query(None, max_length=50),
     tipo: Literal["todos", "freelance", "consultora"] = Query("todos"),
     usuario_ids: List[uuid.UUID] = Query([]),
     oportunidad_id: Optional[uuid.UUID] = Query(None),
@@ -197,9 +202,17 @@ async def obtener_manager_dashboard(
 ):
     """Indicadores de desempeño de los usuarios EXTERNOS (Freelance y Consultoras) de la empresa activa. Solo
     administradores: cualquier otro usuario recibe 403."""
+    # Período, área y seniority se validan y normalizan como en el dashboard de métricas
+    try:
+        generales = RecruitingMetricasFiltros(periodo=periodo, area=area, seniority=seniority)
+    except ValidationError as error:
+        raise RequestValidationError(error.errors(include_context=False))
     filtros = ManagerDashboardFiltros(
         fecha_desde=fecha_desde,
         fecha_hasta=fecha_hasta,
+        periodo=generales.periodo,
+        area=generales.area,
+        seniority=generales.seniority,
         tipo=tipo,
         usuario_ids=usuario_ids,
         oportunidad_id=oportunidad_id,

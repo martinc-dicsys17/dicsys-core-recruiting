@@ -86,6 +86,16 @@ export function notasCierre(datos: MetricasDashboard): string[] {
   return notas
 }
 
+/** «3 aceptadas de 5 enviadas · 1 pendiente · 1 rechazada»; sin ofertas, el motivo («No hay ofertas…»). */
+export function detalleOfertas(datos: MetricasDashboard): string | undefined {
+  const o = datos.aceptacion_ofertas
+  if (!o.ofertas_realizadas) return o.motivo_no_disponible ?? undefined
+  const aceptadas = o.ofertas_aceptadas ?? 0
+  const pendientes = o.ofertas_pendientes ?? 0
+  const rechazadas = o.ofertas_rechazadas ?? 0
+  return `${plural(aceptadas, 'aceptada', 'aceptadas')} de ${plural(o.ofertas_realizadas, 'enviada', 'enviadas')} · ${plural(pendientes, 'pendiente', 'pendientes')} · ${plural(rechazadas, 'rechazada', 'rechazadas')}`
+}
+
 /** «12 de 40 búsquedas abiertas en el período: 9 canceladas y 3 suspendidas». */
 export function detalleCancelacion(datos: MetricasDashboard): string {
   const c = datos.cancelacion
@@ -110,7 +120,12 @@ export function detallePostulaciones(datos: MetricasDashboard): string {
 // ---- secciones del rol Administrador (Manager Dashboard) ------------------------------------------------------------------------
 
 /** Abiertas azul, Cerradas verde (como Ingresos) y Canceladas naranja (el color de las alertas). */
-export const COLORES_VOLUMEN = { abiertas: COLOR.marca, cerradas: COLOR.verde, canceladas: COLOR.naranja } as const
+export const COLORES_VOLUMEN = {
+  abiertas: COLOR.marca,
+  cerradas: COLOR.verde,
+  canceladas: COLOR.naranjaOscuro,
+  suspendidas: COLOR.naranja,
+} as const
 /** Cada tasa de paso lleva el color de la etapa a la que se llega. */
 export const COLORES_CONVERSION = [COLOR.celeste, COLOR.violeta, COLOR.verde] as const
 
@@ -136,6 +151,7 @@ export function seriesVolumen(g: Gerencial): { meses: string[]; series: { nombre
       { nombre: 'Abiertas', color: COLORES_VOLUMEN.abiertas, valores: g.volumen.map((v) => v.abiertas) },
       { nombre: 'Cerradas', color: COLORES_VOLUMEN.cerradas, valores: g.volumen.map((v) => v.cerradas) },
       { nombre: 'Canceladas (mes de apertura)', color: COLORES_VOLUMEN.canceladas, valores: g.volumen.map((v) => v.canceladas) },
+      { nombre: 'Suspendidas (mes de apertura)', color: COLORES_VOLUMEN.suspendidas, valores: g.volumen.map((v) => v.suspendidas) },
     ],
   }
 }

@@ -1,4 +1,4 @@
-import type { FiltrosDashboard } from './types'
+import type { Agrupacion, FiltrosDashboard } from './types'
 
 /**
  * Reglas puras del Dashboard de Recruiting: filtros ↔ URL (para compartir una consulta), opciones de período y
@@ -40,7 +40,7 @@ function texto(valor: unknown): string {
 
 /** El mes actual: el período con el que abre el dashboard. */
 export function filtrosPorDefecto(hoy: Date): FiltrosDashboard {
-  return { mes: hoy.getMonth() + 1, trimestre: null, anio: hoy.getFullYear(), area: '', seniority: '' }
+  return { mes: hoy.getMonth() + 1, trimestre: null, anio: hoy.getFullYear(), area: '', seniority: '', agrupacion: 'mes' }
 }
 
 /** Lee `periodo` de la URL; uno ausente o mal formado vuelve al mes actual. */
@@ -63,8 +63,29 @@ export function filtrosDesdeQuery(query: Query, hoy: Date): FiltrosDashboard {
     ...periodoDesdeTexto(texto(query.periodo), hoy),
     area: texto(query.area),
     seniority: texto(query.seniority),
+    agrupacion: agrupacionDesdeTexto(texto(query.agrupacion)),
   }
 }
+
+const AGRUPACIONES: Agrupacion[] = ['mes', 'trimestre', 'anio']
+
+/** La agrupación de la URL; una ausente o desconocida es por mes. */
+export function agrupacionDesdeTexto(valor: string): Agrupacion {
+  return AGRUPACIONES.find((a) => a === valor.toLowerCase()) ?? 'mes'
+}
+
+/** Opciones del selector de agrupación de las evoluciones. */
+export const OPCIONES_AGRUPACION: { valor: Agrupacion; etiqueta: string }[] = [
+  { valor: 'mes', etiqueta: 'Mensual' },
+  { valor: 'trimestre', etiqueta: 'Trimestral' },
+  { valor: 'anio', etiqueta: 'Anual' },
+]
+
+/** Con un solo mes elegido (mes + año) no hay evolución que agrupar: el selector no se muestra. */
+export const permiteAgrupar = (f: Pick<FiltrosDashboard, 'mes' | 'anio'>): boolean => !(f.mes !== null && f.anio !== null)
+
+/** Nombre de la unidad de la agrupación, para los títulos: «mes», «trimestre» o «año». */
+export const unidadAgrupacion = (a: Agrupacion): string => ({ mes: 'mes', trimestre: 'trimestre', anio: 'año' })[a]
 
 /** Clave del período en el formato de la API y de la URL: 2026-11, 2026-T4, 2026, todos-11, todos-T4 o todos. */
 export function claveDePeriodo(f: Periodo): string {
@@ -78,6 +99,7 @@ export function queryDesdeFiltros(f: FiltrosDashboard): Record<string, string> {
   const query: Record<string, string> = { periodo: claveDePeriodo(f) }
   if (f.area) query.area = f.area
   if (f.seniority) query.seniority = f.seniority
+  if (f.agrupacion !== 'mes') query.agrupacion = f.agrupacion
   return query
 }
 
@@ -153,7 +175,7 @@ export function opcionesArea(areas: string[], elegida: string): { opciones: { va
 }
 
 export function hayFiltrosElegidos(f: FiltrosDashboard, hoy: Date): boolean {
-  return claveDePeriodo(f) !== claveDePeriodo(filtrosPorDefecto(hoy)) || Boolean(f.area || f.seniority)
+  return claveDePeriodo(f) !== claveDePeriodo(filtrosPorDefecto(hoy)) || Boolean(f.area || f.seniority) || f.agrupacion !== 'mes'
 }
 
 // ---- formatos ----------------------------------------------------------------------------------------------------
@@ -184,8 +206,14 @@ export function plural(cantidad: number, singular: string, varios: string): stri
   return `${formatoNumero(cantidad)} ${cantidad === 1 ? singular : varios}`
 }
 
-/** «Nov» para el eje (todos los meses del período son del mismo año) y «Noviembre de 2026» para el detalle. */
+/**
+ * «Nov» para el eje (todos los meses del período son del mismo año) y «Noviembre de 2026» para el detalle. Con la
+ * agrupación trimestral (2026-T4) o anual (2026) la etiqueta es «T4» / «4.º trimestre de 2026» o el año.
+ */
 export function etiquetaMes(mes: string, larga = false): string {
+  const trimestre = /^(\d{4})-T([1-4])$/.exec(mes)
+  if (trimestre) return larga ? `${trimestre[2]}.º trimestre de ${trimestre[1]}` : `T${trimestre[2]}`
+  if (/^\d{4}$/.test(mes)) return mes
   const [anio, numero] = mes.split('-')
   const nombre = MESES[Number(numero) - 1] ?? mes
   return larga ? `${nombre} de ${anio}` : nombre.slice(0, 3)
@@ -196,6 +224,11 @@ export function etiquetaMes(mes: string, larga = false): string {
  * de 12 meses, solo se rotula el primero y cada enero («Ene 2026»), para que entren.
  */
 export function etiquetasEje(meses: string[]): string[] {
+  // Trimestres (2026-T4) o años (2026): «T4 2026» si abarcan varios años, «T4» o «2026» si no
+  if (meses.length && meses.every((m) => /^\d{4}(-T[1-4])?$/.test(m))) {
+    const varios = new Set(meses.map((m) => m.slice(0, 4))).size > 1
+    return meses.map((m) => (m.length === 4 ? m : varios ? `${etiquetaMes(m)} ${m.slice(0, 4)}` : etiquetaMes(m)))
+  }
   const variosAnios = new Set(meses.map((m) => m.slice(0, 4))).size > 1
   if (!variosAnios) return meses.map((m) => etiquetaMes(m))
   return meses.map((m, i) =>

@@ -34,13 +34,17 @@ async function obtenerMetricas(parametros: string): Promise<MetricasDashboard> {
 }
 
 /**
- * Análisis de usuarios externos (lo que era el Manager Dashboard): la misma API, que exige administrador. Se le pasa el
- * rango de fechas del período elegido (sin fechas, todo el historial).
+ * Análisis de usuarios externos (lo que era el Manager Dashboard): la misma API, que exige administrador. Se le pasan
+ * los filtros generales tal cual (período en el formato de la API, área y seniority).
  */
-async function obtenerAnalisisExternos(desde: string | null, hasta: string | null): Promise<AnalisisExternos> {
-  const parametros = new URLSearchParams()
-  if (desde) parametros.set('fecha_desde', desde)
-  if (hasta) parametros.set('fecha_hasta', hasta)
+async function obtenerAnalisisExternos(
+  periodo: string,
+  area: string | null,
+  seniority: string | null,
+): Promise<AnalisisExternos> {
+  const parametros = new URLSearchParams({ periodo })
+  if (area) parametros.set('area', area)
+  if (seniority) parametros.set('seniority', seniority)
   let respuesta: Response
   try {
     respuesta = await fetch(`${API}/manager-dashboard?${parametros}`, { headers: { Accept: 'application/json' } })

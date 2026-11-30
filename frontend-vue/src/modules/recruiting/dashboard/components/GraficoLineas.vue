@@ -131,7 +131,7 @@ const valorTexto = (v: number | null) => (v === null ? SIN_DATOS : props.formato
             </span>
           </div>
           <p v-if="series.some((s) => s.valores.some((v) => v === null))" class="mt-2 text-[11px] text-dark-400">
-            Un corte en la línea es un mes sin datos (no es cero).
+            Un corte en la línea es un período sin datos (no es cero).
           </p>
         </div>
       </div>

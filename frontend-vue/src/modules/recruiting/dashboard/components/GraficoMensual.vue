@@ -110,7 +110,7 @@ const relleno = computed(() => props.color ?? COLOR_SERIE)
           </span>
         </div>
         <p v-if="puntos.some((p) => p.valor === null)" class="mt-2 text-[11px] text-dark-400">
-          s/d: sin datos en ese mes (no es cero).
+          s/d: sin datos en ese período (no es cero).
         </p>
       </div>
     </template>

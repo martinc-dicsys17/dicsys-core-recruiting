@@ -77,7 +77,7 @@ const GRUPO = 'mb-3 flex items-center gap-3 text-xs font-bold tracking-[0.12em] 
 
     <section aria-labelledby="grupo-tendencias">
       <h2 id="grupo-tendencias" :class="GRUPO">
-        Tendencias por mes <span class="h-px flex-1 bg-dark-200" aria-hidden="true"></span>
+        Tendencias <span class="h-px flex-1 bg-dark-200" aria-hidden="true"></span>
       </h2>
       <EvolucionYVolumen :datos="datos" :gerencial="gerencial" />
     </section>
@@ -86,7 +86,7 @@ const GRUPO = 'mb-3 flex items-center gap-3 text-xs font-bold tracking-[0.12em] 
       <h2 id="grupo-equipo" :class="GRUPO">
         Equipo externo <span class="h-px flex-1 bg-dark-200" aria-hidden="true"></span>
       </h2>
-      <AnalisisExternos :periodo="datos.filtros.periodo" />
+      <AnalisisExternos :filtros="datos.filtros" />
     </section>
 
     <section aria-labelledby="grupo-operacion">

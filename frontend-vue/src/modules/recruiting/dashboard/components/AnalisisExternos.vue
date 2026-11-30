@@ -5,18 +5,17 @@ import { computed } from 'vue'
 import { useAnalisisExternos } from '../composables/useMetricasDashboard'
 import { formatoNumero, formatoPorcentaje } from '../filtros'
 import { COLOR, TONOS, type Tono } from '../paleta'
-import type { PeriodoMetricas, ResumenExternos } from '../types'
+import type { FiltrosAplicados, ResumenExternos } from '../types'
 import PanelSeccion from './PanelSeccion.vue'
 
 /**
  * Usuarios externos: lo que se conserva del Manager Dashboard del rol Administrador (resumen, alertas de gestión y
- * comparativa por usuario), con la misma API y el mismo cálculo. Usa el período de los filtros como rango de fechas;
- * área y seniority no aplican (el análisis es por persona, no por búsqueda).
+ * comparativa por usuario), con la misma API y el mismo cálculo. Respeta los tres filtros generales: el período (mes,
+ * trimestre o año, de un año o de todos), el área y el seniority de la búsqueda.
  */
-const props = defineProps<{ periodo: PeriodoMetricas }>()
+const props = defineProps<{ filtros: FiltrosAplicados }>()
 
-const rango = computed(() => ({ desde: props.periodo.desde, hasta: props.periodo.hasta }))
-const analisis = useAnalisisExternos(rango)
+const analisis = useAnalisisExternos(computed(() => props.filtros))
 const datos = computed(() => analisis.data.value)
 const alertas = computed(() => (datos.value?.alertas ?? []).slice(0, 6))
 
@@ -40,7 +39,7 @@ const SEVERIDAD = {
 <template>
   <PanelSeccion
     titulo="Usuarios externos"
-    :subtitulo="`Candidatos presentados por Freelance y Consultoras en ${periodo.desde ? 'el período' : 'todo el historial'}. Área y seniority no aplican: el análisis es por persona.`"
+    :subtitulo="`Candidatos presentados por Freelance y Consultoras. Respeta el período, el área y el seniority elegidos.`"
     :icono="UsersRound"
     tono="celeste"
     test-id="panel-externos"

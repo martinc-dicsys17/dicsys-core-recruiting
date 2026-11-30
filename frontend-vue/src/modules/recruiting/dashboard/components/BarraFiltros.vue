@@ -6,6 +6,8 @@ import { computed, onBeforeUnmount } from 'vue'
 
 import {
   hayFiltrosElegidos,
+  OPCIONES_AGRUPACION,
+  permiteAgrupar,
   opcionesAnio,
   opcionesArea,
   opcionesParte,
@@ -15,7 +17,7 @@ import {
   valorParte,
   type ValorParte,
 } from '../filtros'
-import type { FiltrosDashboard } from '../types'
+import type { Agrupacion, FiltrosDashboard } from '../types'
 
 /**
  * Filtros generales del dashboard, en una fila sobre las dos vistas: período (mes o trimestre, y año, cada uno con su
@@ -26,6 +28,8 @@ const props = defineProps<{
   filtros: FiltrosDashboard
   opciones: { areas: string[]; seniorities: string[]; anios: number[] } | undefined
   hoy: Date
+  /** Solo la vista Gerencial tiene evoluciones que agrupar. */
+  conAgrupacion?: boolean
 }>()
 const emit = defineEmits<{ cambiar: [filtros: FiltrosDashboard]; restablecer: [] }>()
 
@@ -46,6 +50,8 @@ function conTodos(valores: string[] | undefined, elegido: string, todos: string)
 const areas = computed(() => opcionesArea(props.opciones?.areas ?? [], props.filtros.area))
 const seniorities = computed(() => conTodos(props.opciones?.seniorities, props.filtros.seniority, 'Todos los seniorities'))
 const hayFiltros = computed(() => hayFiltrosElegidos(props.filtros, props.hoy))
+
+const mostrarAgrupacion = computed(() => props.conAgrupacion && permiteAgrupar(props.filtros))
 
 const cambiar = (parcial: Partial<FiltrosDashboard>) => emit('cambiar', { ...props.filtros, ...parcial })
 
@@ -152,6 +158,22 @@ const ESTILO_SELECT = 'bg-white!'
           @before-show="fijarPagina(true)"
           @hide="fijarPagina(false)"
           @update:model-value="(seniority: string) => cambiar({ seniority })"
+        />
+      </div>
+
+      <div v-if="mostrarAgrupacion" class="flex min-w-44 flex-col gap-1.5">
+        <span class="text-xs font-semibold text-dark-600">Evolución por</span>
+        <Select
+          :model-value="filtros.agrupacion"
+          :options="OPCIONES_AGRUPACION"
+          option-label="etiqueta"
+          option-value="valor"
+          :class="ESTILO_SELECT"
+          aria-label="Agrupación de las evoluciones"
+          data-testid="filtro-agrupacion"
+          @before-show="fijarPagina(true)"
+          @hide="fijarPagina(false)"
+          @update:model-value="(agrupacion: Agrupacion) => cambiar({ agrupacion })"
         />
       </div>
     </div>

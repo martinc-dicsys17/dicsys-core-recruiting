@@ -80,6 +80,10 @@ class RecruitingMetricasFiltros(BaseModel):
         None, max_length=150, description="Área de la búsqueda (sin distinguir espacios, mayúsculas ni tildes)"
     )
     seniority: Optional[str] = Field(None, max_length=50, description="Seniority de la búsqueda, tal como figura")
+    agrupacion: Literal["mes", "trimestre", "anio"] = Field(
+        "mes",
+        description="Cómo se agrupan las evoluciones del tiempo de cierre y del embudo: por mes, por trimestre o por año",
+    )
 
     @field_validator("periodo")
     @classmethod
@@ -123,6 +127,7 @@ class RMFiltrosAplicados(BaseModel):
     periodo: RMPeriodo
     area: Optional[str] = None
     seniority: Optional[str] = None
+    agrupacion: Literal["mes", "trimestre", "anio"] = "mes"
 
 
 class RMOpciones(BaseModel):
@@ -138,7 +143,9 @@ class RMOpciones(BaseModel):
 
 
 class RMCierreMes(BaseModel):
-    mes: str = Field(..., description="AAAA-MM")
+    mes: str = Field(
+        ..., description="Agrupación del cierre: AAAA-MM, AAAA-T1 a AAAA-T4 o AAAA, según `agrupacion` (fecha del cierre)"
+    )
     busquedas_cerradas: int
     promedio_dias: Optional[float] = None
 
@@ -178,7 +185,11 @@ class RMDistribucionEtapa(BaseModel):
 
 
 class RMEmbudoMes(BaseModel):
-    mes: str = Field(..., description="AAAA-MM de postulación")
+    mes: str = Field(
+        ...,
+        description="Agrupación de la cohorte: AAAA-MM, AAAA-T1 a AAAA-T4 o AAAA, según `agrupacion` (fecha en que la "
+        "postulación entró al proceso)",
+    )
     postulados: int
     entrevistas: int
     ofertas: int
@@ -219,10 +230,14 @@ class RMEmbudo(BaseModel):
 
 
 class RMAceptacionOfertas(BaseModel):
+    """Ofertas enviadas en el período (fecha de envío), con su estado actual. `disponible` es False sin ofertas."""
+
     disponible: bool
     tasa: Optional[float] = None
-    ofertas_realizadas: Optional[int] = None
+    ofertas_realizadas: Optional[int] = Field(None, description="Total de ofertas enviadas (Pendientes, Aceptadas y Rechazadas)")
     ofertas_aceptadas: Optional[int] = None
+    ofertas_pendientes: Optional[int] = None
+    ofertas_rechazadas: Optional[int] = None
     motivo_no_disponible: Optional[str] = None
     dato_necesario: Optional[str] = None
     criterio: str
@@ -245,6 +260,7 @@ class RMVolumenMes(BaseModel):
     abiertas: int = Field(..., description="Búsquedas abiertas (fecha de apertura) en el mes")
     cerradas: int = Field(..., description="Búsquedas cerradas con éxito (primer pase a Ingreso) en el mes")
     canceladas: int = Field(..., description="Búsquedas abiertas en el mes que hoy están Canceladas (mes de apertura)")
+    suspendidas: int = Field(..., description="Búsquedas abiertas en el mes que hoy están Suspendidas (mes de apertura)")
 
 
 class RMIngresosMes(BaseModel):
@@ -287,6 +303,11 @@ class ManagerDashboardFiltros(BaseModel):
 
     fecha_desde: Optional[date] = None
     fecha_hasta: Optional[date] = None
+    # Los mismos filtros generales del dashboard (período, área y seniority de la búsqueda). El período, si viene,
+    # reemplaza a las fechas: se aplica sobre la fecha de presentación, como ellas.
+    periodo: Optional[str] = None
+    area: Optional[str] = None
+    seniority: Optional[str] = None
     tipo: Literal["todos", "freelance", "consultora"] = "todos"
     usuario_ids: List[uuid.UUID] = Field(default_factory=list)
     oportunidad_id: Optional[uuid.UUID] = None
@@ -300,6 +321,9 @@ class ManagerDashboardFiltros(BaseModel):
 class MDFiltrosAplicados(BaseModel):
     fecha_desde: Optional[date] = None
     fecha_hasta: Optional[date] = None
+    periodo: Optional[str] = None
+    area: Optional[str] = None
+    seniority: Optional[str] = None
     tipo: str
     usuario_ids: List[uuid.UUID] = Field(default_factory=list)
     oportunidad_id: Optional[uuid.UUID] = None

@@ -15,7 +15,8 @@ from sqlalchemy.orm import Session
 
 from backend.core.utils import utc_now
 from backend.modules.permisos.models import Grupo, usuario_grupo
-from backend.modules.recruiting.models import Candidato, GestionBusqueda, HistorialPipeline, Solicitud
+from backend.modules.recruiting.filtros_dashboard import Periodo, condiciones_busqueda
+from backend.modules.recruiting.models import Candidato, GestionBusqueda, HistorialPipeline, Solicitud, fecha_hoy
 from backend.modules.recruiting.schemas import ManagerDashboardFiltros
 from backend.modules.recruiting.services import es_grupo_externos
 from backend.modules.usuarios.models import Usuario
@@ -93,7 +94,7 @@ class ManagerDashboardService:
 
     CRITERIOS = [
         "Presentado: postulación de un candidato creado por el usuario externo en una búsqueda que tiene asignada.",
-        "Fecha de filtro: fecha de presentación de la postulación; todas las métricas son cohortes de lo presentado en el período.",
+        "Fecha de filtro: fecha de presentación de la postulación; todas las métricas son cohortes de lo presentado en el período. Respeta el período (mes, trimestre o año; de un año o de todos), el área y el seniority de la búsqueda.",
         "Avanzó: la postulación alcanzó alguna etapa posterior a Candidato (según el historial y la etapa actual).",
         "Entrevista: alcanzó Entrevista RRHH, Entrevista Líder Dicsys o Entrevista Cliente.",
         "Resultado final: alcanzó Oferta, Examen Médico Preocupacional o Ingreso. Contratado: alcanzó Ingreso.",
@@ -191,9 +192,14 @@ class ManagerDashboardService:
             Candidato.deleted_at.is_(None),
             Candidato.creador_id == Solicitud.externo_id,
         ]
-        if f.fecha_desde:
+        # Los mismos filtros generales del dashboard: período (sobre la fecha de presentación), área y seniority de la
+        # búsqueda. Un período (mes, trimestre o año, de un año o de todos) reemplaza a las fechas sueltas.
+        condiciones.extend(condiciones_busqueda(f.area, f.seniority))
+        if f.periodo:
+            condiciones.extend(Periodo.desde_clave(f.periodo, fecha_hoy()).condicion(GestionBusqueda.created_at))
+        if f.fecha_desde and not f.periodo:
             condiciones.append(GestionBusqueda.created_at >= datetime.combine(f.fecha_desde, datetime.min.time()))
-        if f.fecha_hasta:
+        if f.fecha_hasta and not f.periodo:
             condiciones.append(
                 GestionBusqueda.created_at < datetime.combine(f.fecha_hasta + timedelta(days=1), datetime.min.time())
             )
@@ -519,6 +525,8 @@ class ManagerDashboardService:
             )
             .group_by(Solicitud.externo_id)
         )
+        # Las búsquedas asignadas también respetan área y seniority
+        asignadas_q = asignadas_q.where(*condiciones_busqueda(f.area, f.seniority))
         if f.oportunidad_id:
             asignadas_q = asignadas_q.where(Solicitud.id == f.oportunidad_id)
         asignadas = dict(db.execute(asignadas_q).all())
@@ -526,7 +534,7 @@ class ManagerDashboardService:
         externos = []
         for uid, datos in visibles.items():
             propios = [p for p in pares if p["externo_id"] == uid]
-            if f.oportunidad_id and not propios and not asignadas.get(uid):
+            if (f.oportunidad_id or f.area or f.seniority) and not propios and not asignadas.get(uid):
                 continue
             resumen = S._resumir(propios, semanal)
             cuadrante = None
@@ -554,6 +562,9 @@ class ManagerDashboardService:
             "filtros": {
                 "fecha_desde": f.fecha_desde,
                 "fecha_hasta": f.fecha_hasta,
+                "periodo": f.periodo,
+                "area": f.area,
+                "seniority": f.seniority,
                 "tipo": f.tipo,
                 "usuario_ids": f.usuario_ids,
                 "oportunidad_id": f.oportunidad_id,

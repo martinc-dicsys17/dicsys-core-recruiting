@@ -2,7 +2,7 @@
 import { BarChart3, Filter, Timer, UserCheck } from '@lucide/vue'
 import { computed } from 'vue'
 
-import { formatoDias, formatoNumero, formatoPorcentaje } from '../filtros'
+import { formatoDias, formatoNumero, formatoPorcentaje, unidadAgrupacion } from '../filtros'
 import { COLOR } from '../paleta'
 import { puntosIngresos, serieCierre, seriesConversion, seriesVolumen } from '../presentacion'
 import type { Gerencial, MetricasDashboard } from '../types'
@@ -18,7 +18,8 @@ import PanelSeccion from './PanelSeccion.vue'
 const props = defineProps<{ datos: MetricasDashboard; gerencial: Gerencial }>()
 
 const volumen = computed(() => seriesVolumen(props.gerencial))
-const hayVolumen = computed(() => props.gerencial.volumen.some((v) => v.abiertas || v.cerradas || v.canceladas))
+const hayVolumen = computed(() => props.gerencial.volumen.some((v) => v.abiertas || v.cerradas || v.canceladas || v.suspendidas))
+const unidad = computed(() => unidadAgrupacion(props.datos.filtros.agrupacion))
 const cierre = computed(() => serieCierre(props.datos))
 const conversion = computed(() => seriesConversion(props.datos))
 const formatoDiasCorto = (v: number) => formatoDias(v).replace(' días', ' d').replace(' día', ' d')
@@ -29,7 +30,7 @@ const formatoPct = (v: number) => formatoPorcentaje(v)
   <div class="grid grid-cols-1 items-stretch gap-6 lg:grid-cols-2" data-testid="metricas-evolucion">
     <PanelSeccion
       titulo="Volumen de búsquedas"
-      subtitulo="Abiertas, cerradas y canceladas por mes"
+      subtitulo="Abiertas, cerradas, canceladas y suspendidas por mes"
       :icono="BarChart3"
       tono="marca"
       :ayuda="gerencial.criterio_volumen"
@@ -42,7 +43,7 @@ const formatoPct = (v: number) => formatoPorcentaje(v)
         vacio="Sin datos: no hay búsquedas en el período."
         test-id="grafico-volumen"
       />
-      <p class="mt-3 text-xs text-dark-500">Las canceladas se cuentan en su mes de apertura: el sistema no guarda la fecha de la cancelación.</p>
+      <p class="mt-3 text-xs text-dark-500">Las canceladas y las suspendidas se cuentan en su mes de apertura: el sistema no guarda la fecha en que cambiaron de estado.</p>
     </PanelSeccion>
 
     <PanelSeccion
@@ -66,7 +67,7 @@ const formatoPct = (v: number) => formatoPorcentaje(v)
 
     <PanelSeccion
       titulo="Evolución del tiempo promedio de cierre"
-      subtitulo="Promedio de días por mes de cierre"
+      :subtitulo="`Promedio de días por ${unidad} de cierre (fecha del cierre)`"
       :icono="Timer"
       tono="violeta"
       :ayuda="datos.tiempo_cierre.criterio"
@@ -84,7 +85,7 @@ const formatoPct = (v: number) => formatoPorcentaje(v)
 
     <PanelSeccion
       titulo="Evolución del embudo de conversión"
-      subtitulo="Tasa de paso entre etapas, por mes de postulación"
+      :subtitulo="`Tasa de paso entre etapas, por ${unidad} en que la postulación entró al proceso`"
       :icono="Filter"
       tono="celeste"
       :ayuda="datos.embudo.criterio"

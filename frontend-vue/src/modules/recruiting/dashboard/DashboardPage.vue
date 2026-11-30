@@ -10,7 +10,7 @@ import BarraFiltros from './components/BarraFiltros.vue'
 import VistaManager from './components/VistaManager.vue'
 import VistaOperativa from './components/VistaOperativa.vue'
 import { useMetricasDashboard } from './composables/useMetricasDashboard'
-import { filtrosDesdeQuery, filtrosPorDefecto, queryDesdeFiltros, resumenFiltros } from './filtros'
+import { filtrosDesdeQuery, filtrosPorDefecto, permiteAgrupar, queryDesdeFiltros, resumenFiltros } from './filtros'
 import type { FiltrosDashboard } from './types'
 
 /**
@@ -25,7 +25,12 @@ const router = useRouter()
 const sesion = useSessionStore()
 const hoy = new Date()
 
-const filtros = computed(() => filtrosDesdeQuery(ruta.query, hoy))
+// La agrupación de las evoluciones solo la elige (y la ve) el rol Administrador, y solo con un período de más de un mes;
+// en cualquier otro caso se ven meses
+const filtros = computed(() => {
+  const desdeUrl = filtrosDesdeQuery(ruta.query, hoy)
+  return sesion.esAdmin && permiteAgrupar(desdeUrl) ? desdeUrl : { ...desdeUrl, agrupacion: 'mes' as const }
+})
 const metricas = useMetricasDashboard(filtros)
 const datos = computed(() => metricas.data.value)
 const actualizando = computed(() => metricas.isFetching.value && metricas.isPlaceholderData.value)
@@ -95,7 +100,7 @@ function fechaCorta(iso: string): string {
       </p>
     </header>
 
-    <BarraFiltros :filtros="filtros" :opciones="datos?.opciones" :hoy="hoy" @cambiar="cambiarFiltros" @restablecer="restablecer" />
+    <BarraFiltros :filtros="filtros" :opciones="datos?.opciones" :hoy="hoy" :con-agrupacion="esManager" @cambiar="cambiarFiltros" @restablecer="restablecer" />
 
     <div
       v-if="sinAcceso"

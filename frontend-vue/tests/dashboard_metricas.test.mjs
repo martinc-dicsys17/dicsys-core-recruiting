@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import {
+  agrupacionDesdeTexto,
   claveArea,
   claveDePeriodo,
   etiquetaMes,
@@ -18,6 +19,7 @@ import {
   opcionesParte,
   parteDesdeValor,
   parametrosApi,
+  permiteAgrupar,
   queryDesdeFiltros,
   resumenFiltros,
   valorParte,
@@ -29,6 +31,7 @@ import {
   COLORES_VOLUMEN,
   detalleCancelacion,
   detalleIngresos,
+  detalleOfertas,
   detallePostulaciones,
   esMayorCaida,
   mensajeMayorCaida,
@@ -45,7 +48,7 @@ import {
 import { COLOR } from '../src/modules/recruiting/dashboard/paleta.ts'
 
 const HOY = new Date(2026, 10, 26) // 26 de noviembre de 2026
-const filtro = (mes, anio, area = '', seniority = '', trimestre = null) => ({ mes, trimestre, anio, area, seniority })
+const filtro = (mes, anio, area = '', seniority = '', trimestre = null, agrupacion = 'mes') => ({ mes, trimestre, anio, area, seniority, agrupacion })
 const trimestral = (trimestre, anio, area = '', seniority = '') => filtro(null, anio, area, seniority, trimestre)
 
 test('sin período en la URL abre el mes actual, sin área ni seniority', () => {
@@ -262,12 +265,15 @@ test('evolución del cierre, volumen e ingresos por mes', () => {
   const cierre = serieCierre({ tiempo_cierre: { evolucion: [{ mes: '2026-10', promedio_dias: 12.5 }, { mes: '2026-11', promedio_dias: null }] } })
   assert.deepEqual(cierre.series[0].valores, [12.5, null])
   const gerencial = {
-    volumen: [{ mes: '2026-10', abiertas: 5, cerradas: 2, canceladas: 1 }],
+    volumen: [{ mes: '2026-10', abiertas: 5, cerradas: 2, canceladas: 1, suspendidas: 3 }],
     ingresos: [{ mes: '2026-10', ingresos: 3 }],
   }
   const volumen = seriesVolumen(gerencial)
-  assert.deepEqual(volumen.series.map((s) => s.valores), [[5], [2], [1]])
+  assert.deepEqual(volumen.series.map((s) => s.valores), [[5], [2], [1], [3]])
   assert.equal(volumen.series[2].nombre, 'Canceladas (mes de apertura)')
+  // las suspendidas son una categoría aparte, con su propio color: no se mezclan con las canceladas
+  assert.equal(volumen.series[3].nombre, 'Suspendidas (mes de apertura)')
+  assert.notEqual(volumen.series[2].color, volumen.series[3].color)
   assert.deepEqual(puntosIngresos(gerencial), [{ mes: '2026-10', valor: 3, detalle: ['Octubre de 2026: 3 ingresos'] }])
 })
 
@@ -298,8 +304,46 @@ test('paleta: cada entidad tiene su color de Design-Tokens y es el mismo en todo
   assert.equal(new Set(Object.values(COLOR_ETAPA)).size, 4)
   // Ingresos y Cerradas son la misma entidad de resultado: mismo verde
   assert.equal(COLORES_VOLUMEN.cerradas, COLOR_ETAPA.ingresos)
-  assert.equal(COLORES_VOLUMEN.canceladas, COLOR.naranja)
+  // las mismas de la tarjeta de cancelación: canceladas naranja oscuro y suspendidas naranja
+  assert.equal(COLORES_VOLUMEN.canceladas, COLOR.naranjaOscuro)
+  assert.equal(COLORES_VOLUMEN.suspendidas, COLOR.naranja)
   // cada tasa de paso lleva el color de la etapa a la que se llega
   assert.deepEqual([...COLORES_CONVERSION], [COLOR_ETAPA.entrevistas, COLOR_ETAPA.ofertas, COLOR_ETAPA.ingresos])
   assert.equal(serieCierre({ tiempo_cierre: { evolucion: [] } }).series[0].color, COLOR.violeta)
+})
+
+test('la agrupación de las evoluciones viaja en la URL solo si no es la mensual', () => {
+  assert.equal(agrupacionDesdeTexto('trimestre'), 'trimestre')
+  assert.equal(agrupacionDesdeTexto('ANIO'), 'anio')
+  for (const invalida of ['', 'semana', 'x']) assert.equal(agrupacionDesdeTexto(invalida), 'mes', invalida)
+  const trimestral = filtro(null, 2026, '', '', null, 'trimestre')
+  assert.deepEqual(queryDesdeFiltros(trimestral), { periodo: '2026', agrupacion: 'trimestre' })
+  assert.equal(parametrosApi(trimestral), 'periodo=2026&agrupacion=trimestre')
+  assert.deepEqual(filtrosDesdeQuery(queryDesdeFiltros(trimestral), HOY), trimestral)
+  assert.deepEqual(queryDesdeFiltros(filtro(11, 2026)), { periodo: '2026-11' })
+  assert.equal(hayFiltrosElegidos(trimestral, HOY), true)
+  // con un solo mes elegido no hay evolución que agrupar
+  assert.equal(permiteAgrupar(filtro(11, 2026)), false)
+  for (const f of [filtro(null, 2026), filtro(11, null), filtro(null, null), filtro(null, 2026, '', '', 4)]) assert.equal(permiteAgrupar(f), true)
+})
+
+test('etiquetas de los trimestres y los años en los ejes y los detalles', () => {
+  assert.equal(etiquetaMes('2026-T4'), 'T4')
+  assert.equal(etiquetaMes('2026-T4', true), '4.º trimestre de 2026')
+  assert.equal(etiquetaMes('2025', true), '2025')
+  assert.deepEqual(etiquetasEje(['2026-T1', '2026-T2']), ['T1', 'T2'])
+  assert.deepEqual(etiquetasEje(['2025-T4', '2026-T1']), ['T4 2025', 'T1 2026'])
+  assert.deepEqual(etiquetasEje(['2024', '2025', '2026']), ['2024', '2025', '2026'])
+})
+
+test('detalle de la aceptación de ofertas: base, pendientes y rechazadas; sin ofertas, el motivo', () => {
+  const ofertas = (parcial) => ({ aceptacion_ofertas: { disponible: true, tasa: 50, motivo_no_disponible: null, ...parcial } })
+  assert.equal(
+    detalleOfertas(ofertas({ ofertas_realizadas: 5, ofertas_aceptadas: 3, ofertas_pendientes: 1, ofertas_rechazadas: 1 })),
+    '3 aceptadas de 5 enviadas · 1 pendiente · 1 rechazada',
+  )
+  assert.equal(
+    detalleOfertas(ofertas({ disponible: false, tasa: null, ofertas_realizadas: 0, motivo_no_disponible: 'No hay ofertas enviadas en el período con estos filtros.' })),
+    'No hay ofertas enviadas en el período con estos filtros.',
+  )
 })

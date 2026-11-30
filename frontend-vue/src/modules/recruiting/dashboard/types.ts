@@ -20,6 +20,7 @@ export interface PeriodoMetricas {
 }
 
 export interface CierreMes {
+  /** AAAA-MM, AAAA-T1 a AAAA-T4 o AAAA, según la agrupación (fecha del cierre). */
   mes: string
   busquedas_cerradas: number
   promedio_dias: number | null
@@ -48,6 +49,7 @@ export interface EtapaEmbudo {
 }
 
 export interface EmbudoMes {
+  /** AAAA-MM, AAAA-T1 a AAAA-T4 o AAAA, según la agrupación (fecha en que la postulación entró al proceso). */
   mes: string
   postulados: number
   entrevistas: number
@@ -73,10 +75,14 @@ export interface Embudo {
 }
 
 export interface AceptacionOfertas {
+  /** False cuando no hay ofertas enviadas en el período con esos filtros. */
   disponible: boolean
   tasa: number | null
+  /** Total de ofertas enviadas (Pendientes, Aceptadas y Rechazadas). */
   ofertas_realizadas: number | null
   ofertas_aceptadas: number | null
+  ofertas_pendientes: number | null
+  ofertas_rechazadas: number | null
   motivo_no_disponible: string | null
   dato_necesario: string | null
   criterio: string
@@ -92,8 +98,16 @@ export interface Cancelacion {
   criterio: string
 }
 
+/** Los filtros con los que el backend calculó la respuesta. */
+export interface FiltrosAplicados {
+  periodo: PeriodoMetricas
+  area: string | null
+  seniority: string | null
+  agrupacion: Agrupacion
+}
+
 export interface MetricasDashboard {
-  filtros: { periodo: PeriodoMetricas; area: string | null; seniority: string | null }
+  filtros: FiltrosAplicados
   opciones: { areas: string[]; seniorities: string[]; anios: number[] }
   tiempo_cierre: TiempoCierre
   embudo: Embudo
@@ -109,6 +123,7 @@ export interface VolumenMes {
   abiertas: number
   cerradas: number
   canceladas: number
+  suspendidas: number
 }
 
 export interface Gerencial {
@@ -150,6 +165,9 @@ export interface SerieLinea {
 }
 
 /** Filtros de la pantalla. null en mes y trimestre o en año = todos; '' en área o seniority = todos. */
+/** Cómo se agrupan las evoluciones del tiempo de cierre y del embudo. */
+export type Agrupacion = 'mes' | 'trimestre' | 'anio'
+
 export interface FiltrosDashboard {
   /** Mes (1 a 12); null: todos los meses (o el trimestre elegido). */
   mes: number | null
@@ -159,6 +177,7 @@ export interface FiltrosDashboard {
   anio: number | null
   area: string
   seniority: string
+  agrupacion: Agrupacion
 }
 
 /** Una barra de un gráfico mensual: `valor` null es «Sin datos» para ese mes. */

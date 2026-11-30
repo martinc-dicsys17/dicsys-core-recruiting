@@ -6,6 +6,7 @@ import { formatoDias, formatoNumero, formatoPorcentaje } from '../filtros'
 import {
   detalleCancelacion,
   detalleCierre,
+  detalleOfertas,
   detallePostulaciones,
   notasCierre,
   puntosCierre,
@@ -73,9 +74,8 @@ const formatoDiasCorto = (v: number) => formatoDias(v).replace(' días', ' d').r
         :icono="Handshake"
         tono="verde"
         :valor="ofertas.tasa === null ? null : formatoPorcentaje(ofertas.tasa)"
+        :detalle="detalleOfertas(datos)"
         :ayuda="ofertas.criterio"
-        :no-disponible="!ofertas.disponible"
-        :motivo="ofertas.motivo_no_disponible"
         test-id="kpi-ofertas"
       />
     </div>

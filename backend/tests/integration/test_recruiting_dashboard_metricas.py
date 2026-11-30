@@ -293,7 +293,7 @@ def test_el_contrato_declara_el_operation_id_y_la_respuesta_tipada(client):
     assert operacion["operationId"] == "recruiting_dashboard_metricas"
     esquema = operacion["responses"]["200"]["content"]["application/json"]["schema"]
     assert esquema == {"$ref": "#/components/schemas/RecruitingMetricas"}
-    assert {p["name"] for p in operacion["parameters"]} == {"periodo", "area", "seniority"}
+    assert {p["name"] for p in operacion["parameters"]} == {"periodo", "area", "seniority", "agrupacion"}
 
 
 @pytest.mark.parametrize(
@@ -615,9 +615,10 @@ def test_la_aceptacion_de_ofertas_no_se_inventa(db_session, empresa, admin, dato
 
     ofertas = _metricas(db_session, empresa, admin, periodo="2026-11").aceptacion_ofertas
 
+    # llegar a la etapa Oferta o a Examen Médico no es una oferta registrada: sin registros, no hay tasa que inventar
     assert ofertas.disponible is False
-    assert ofertas.tasa is None and ofertas.ofertas_realizadas is None and ofertas.ofertas_aceptadas is None
-    assert "Todavía no se calcula" in ofertas.motivo_no_disponible and ofertas.dato_necesario
+    assert ofertas.tasa is None and ofertas.ofertas_realizadas == 0 and ofertas.ofertas_aceptadas == 0
+    assert "No hay ofertas enviadas" in ofertas.motivo_no_disponible and ofertas.dato_necesario
 
 
 # --- 4.4 Cancelación --------------------------------------------------------------------------------------------------
@@ -809,8 +810,8 @@ def test_un_mes_futuro_del_anio_en_curso_se_puede_elegir(db_session, empresa, ad
 
 
 def test_las_areas_salen_de_los_departamentos_de_la_empresa(client, admin, empresa, datos, data_factory):
-    """El combo lista nomina_departamentos de la empresa activa (sin borrados ni repetidos), no las áreas de las
-    búsquedas."""
+    """El combo lista nomina_departamentos de la empresa activa (sin borrados ni repetidos) y, además, las áreas de las
+    búsquedas que no tienen departamento equivalente, para que ninguna búsqueda quede fuera del filtro."""
     for nombre in ("Soporte IT", "Administración", " Comercial ", "Comercial"):
         datos.departamento(nombre)
     datos.departamento("Dado de baja", borrado=True)
@@ -820,7 +821,7 @@ def test_las_areas_salen_de_los_departamentos_de_la_empresa(client, admin, empre
     respuesta = client.get(URL, params={"periodo": "2026-11"}, headers=auth_headers(admin, empresa))
 
     assert respuesta.status_code == 200
-    assert respuesta.json()["opciones"]["areas"] == ["Administración", "Comercial", "Soporte IT"]
+    assert respuesta.json()["opciones"]["areas"] == ["Administración", "Comercial", "Solo en una busqueda", "Soporte IT"]
 
 
 def test_las_areas_no_dependen_del_periodo_ni_de_los_filtros(db_session, empresa, admin, datos):
@@ -991,4 +992,245 @@ def test_la_cantidad_de_consultas_no_crece_con_los_datos(db_session, empresa, ad
     muchas = _consultas(lambda: _metricas(db_session, empresa, admin, periodo="2026-T4"))
 
     assert pocas == muchas
-    assert muchas <= 12
+    assert muchas <= 13
+
+
+# --- Tasa de aceptación de ofertas -----------------------------------------------------------------------------------------
+
+
+def _aceptacion(db_session, empresa, admin, **filtros):
+    return _metricas(db_session, empresa, admin, **filtros).aceptacion_ofertas
+
+
+def test_la_aceptacion_es_aceptadas_sobre_todas_las_ofertas_enviadas(db_session, empresa, admin, datos):
+    busqueda = datos.busqueda()
+    for estado in ("Aceptada", "Aceptada", "Pendiente", "Rechazada"):
+        datos.oferta(datos.postulacion(busqueda), estado=estado, envio=date(2026, 11, 10))
+
+    ofertas = _aceptacion(db_session, empresa, admin, periodo="2026-11")
+
+    assert ofertas.disponible
+    assert (ofertas.ofertas_realizadas, ofertas.ofertas_aceptadas) == (4, 2)
+    assert (ofertas.ofertas_pendientes, ofertas.ofertas_rechazadas) == (1, 1)
+    assert ofertas.tasa == 50.0  # las pendientes cuentan en el total, no como aceptadas
+
+
+def test_una_postulacion_con_varias_ofertas_cuenta_cada_oferta(db_session, empresa, admin, datos):
+    postulacion = datos.postulacion(datos.busqueda())
+    datos.oferta(postulacion, estado="Rechazada", envio=date(2026, 11, 3))
+    datos.oferta(postulacion, estado="Aceptada", envio=date(2026, 11, 12))
+
+    ofertas = _aceptacion(db_session, empresa, admin, periodo="2026-11")
+
+    assert (ofertas.ofertas_realizadas, ofertas.ofertas_aceptadas, ofertas.ofertas_rechazadas) == (2, 1, 1)
+    assert ofertas.tasa == 50.0
+
+
+def test_las_ofertas_dadas_de_baja_no_cuentan(db_session, empresa, admin, datos):
+    postulacion = datos.postulacion(datos.busqueda())
+    datos.oferta(postulacion, estado="Aceptada", envio=date(2026, 11, 10))
+    datos.oferta(postulacion, estado="Aceptada", envio=date(2026, 11, 11), borrada=True)
+
+    assert _aceptacion(db_session, empresa, admin, periodo="2026-11").ofertas_realizadas == 1
+
+
+def test_sin_ofertas_es_sin_datos_y_no_un_cero_enganoso(db_session, empresa, admin, datos):
+    datos.postulacion(datos.busqueda())
+
+    ofertas = _aceptacion(db_session, empresa, admin, periodo="2026-11")
+
+    assert ofertas.disponible is False and ofertas.tasa is None and ofertas.ofertas_realizadas == 0
+    assert "No hay ofertas enviadas" in ofertas.motivo_no_disponible
+    # sin ninguna postulación tampoco falla
+    assert _aceptacion(db_session, empresa, admin, periodo="2020-01").tasa is None
+
+
+def test_el_periodo_de_una_oferta_es_su_fecha_de_envio_con_el_estado_de_hoy(db_session, empresa, admin, datos):
+    """Enviada en noviembre y aceptada en diciembre: es de noviembre, ya Aceptada."""
+    datos.oferta(datos.postulacion(datos.busqueda()), estado="Aceptada", envio=date(2026, 11, 20), respuesta=date(2026, 12, 4))
+
+    noviembre = _aceptacion(db_session, empresa, admin, periodo="2026-11")
+    diciembre = _aceptacion(db_session, empresa, admin, periodo="2026-12")
+
+    assert (noviembre.ofertas_realizadas, noviembre.ofertas_aceptadas, noviembre.tasa) == (1, 1, 100.0)
+    assert diciembre.ofertas_realizadas == 0
+    assert _aceptacion(db_session, empresa, admin, periodo="2026-T4").ofertas_realizadas == 1
+    assert _aceptacion(db_session, empresa, admin, periodo="2026").ofertas_realizadas == 1
+    assert _aceptacion(db_session, empresa, admin, periodo="todos-11").ofertas_realizadas == 1
+    assert _aceptacion(db_session, empresa, admin, periodo="todos-12").ofertas_realizadas == 0
+
+
+def test_la_aceptacion_respeta_area_seniority_y_empresa(db_session, empresa, admin, datos, data_factory):
+    tecnologia = datos.busqueda(area="Tecnologia", seniority="Senior")
+    calidad = datos.busqueda(area="Calidad", seniority="Junior")
+    datos.oferta(datos.postulacion(tecnologia), estado="Aceptada", envio=date(2026, 11, 10))
+    datos.oferta(datos.postulacion(calidad), estado="Rechazada", envio=date(2026, 11, 10))
+    otra = Datos(db_session, data_factory.empresa())
+    p_ajena = otra.postulacion(otra.busqueda(area="Tecnologia", seniority="Senior"))
+    otra.oferta(p_ajena, estado="Rechazada", envio=date(2026, 11, 10))
+
+    todas = _aceptacion(db_session, empresa, admin, periodo="2026-11")
+    de_tecnologia = _aceptacion(db_session, empresa, admin, periodo="2026-11", area="tecnologia")
+    junior = _aceptacion(db_session, empresa, admin, periodo="2026-11", seniority="Junior")
+    combinado = _aceptacion(db_session, empresa, admin, periodo="2026-11", area="Calidad", seniority="Senior")
+
+    assert (todas.ofertas_realizadas, todas.tasa) == (2, 50.0)  # la oferta de la otra empresa no entra
+    assert (de_tecnologia.ofertas_realizadas, de_tecnologia.tasa) == (1, 100.0)
+    assert (junior.ofertas_realizadas, junior.tasa) == (1, 0.0)  # 0 % real: hay ofertas y ninguna se aceptó
+    assert combinado.ofertas_realizadas == 0 and combinado.tasa is None
+
+
+# --- Áreas: todas las búsquedas se pueden filtrar -------------------------------------------------------------------------
+
+
+def test_las_areas_incluyen_las_de_las_busquedas_sin_departamento_y_unen_solo_variantes_de_escritura(
+    db_session, empresa, admin, datos, data_factory
+):
+    datos.departamento("Administración")
+    datos.departamento("Operaciones")
+    for area in ("Operaciones / IT", "ADMINISTRACION", " administración ", "Operaciones", "Soporte  IT", "soporte it"):
+        datos.postulacion(datos.busqueda(area=area))
+    otra = Datos(db_session, data_factory.empresa())
+    otra.busqueda(area="Solo de la otra empresa")
+
+    areas = _metricas(db_session, empresa, admin, periodo="2026-11").opciones.areas
+
+    # «Operaciones» y «Operaciones / IT» son áreas distintas (no se unen por parecidos); las variantes de escritura, una
+    assert areas == ["Administración", "Operaciones", "Operaciones / IT", "Soporte IT"]
+
+
+def test_cada_busqueda_cae_en_exactamente_una_opcion_de_area(db_session, empresa, admin, datos):
+    datos.departamento("Administración")
+    for area in ("Operaciones / IT", "ADMINISTRACION", "administración ", "Operaciones", "Calidad", "Calidad "):
+        datos.busqueda(area=area)
+    todas = _metricas(db_session, empresa, admin, periodo="2026-11")
+
+    por_area = {
+        area: _metricas(db_session, empresa, admin, periodo="2026-11", area=area).cancelacion.busquedas_abiertas
+        for area in todas.opciones.areas
+    }
+
+    assert sum(por_area.values()) == todas.cancelacion.busquedas_abiertas == 6  # ninguna se pierde ni se repite
+    assert por_area == {"Administración": 2, "Calidad": 2, "Operaciones": 1, "Operaciones / IT": 1}
+
+
+# --- Volumen: suspendidas ---------------------------------------------------------------------------------------------------
+
+
+def test_el_volumen_separa_canceladas_de_suspendidas(db_session, empresa, admin, datos):
+    for estado in ("Abierta", "Abierta", "Cancelada", "Suspendida", "Suspendida", "Suspendida"):
+        datos.busqueda(estado=estado)
+    datos.busqueda(estado="Suspendida", abierta=date(2026, 10, 7))
+
+    gerencial = _metricas(db_session, empresa, admin, periodo="2026-T4").gerencial
+    por_mes = {v.mes: v for v in gerencial.volumen}
+
+    nov = por_mes["2026-11"]
+    assert (nov.abiertas, nov.canceladas, nov.suspendidas) == (6, 1, 3)
+    assert por_mes["2026-10"].suspendidas == 1 and por_mes["2026-10"].canceladas == 0
+    assert nov.canceladas + nov.suspendidas <= nov.abiertas  # un estado por búsqueda: nunca en las dos categorías
+
+
+def test_el_volumen_de_suspendidas_respeta_filtros_y_la_tasa_de_cancelacion_no_cambia(db_session, empresa, admin, datos):
+    datos.busqueda(estado="Suspendida", area="Tecnologia", seniority="Senior")
+    datos.busqueda(estado="Suspendida", area="Calidad", seniority="Junior")
+    datos.busqueda(estado="Cancelada", area="Tecnologia", seniority="Senior")
+    datos.busqueda(estado="Abierta", area="Tecnologia", seniority="Senior")
+
+    todas = _metricas(db_session, empresa, admin, periodo="2026-11")
+    filtradas = _metricas(db_session, empresa, admin, periodo="2026-11", area="Tecnologia", seniority="Senior")
+
+    assert [v.suspendidas for v in todas.gerencial.volumen] == [2]
+    assert [v.suspendidas for v in filtradas.gerencial.volumen] == [1]
+    # la tasa sigue siendo (canceladas + suspendidas) / búsquedas del período
+    assert (todas.cancelacion.canceladas, todas.cancelacion.suspendidas, todas.cancelacion.tasa) == (1, 2, 75.0)
+    assert filtradas.cancelacion.tasa == 66.7
+
+
+# --- Evolución agrupada por mes, trimestre o año ----------------------------------------------------------------------------
+
+
+def _cierres_de_octubre_y_noviembre(datos):
+    """Una búsqueda abierta el 1/10 y cerrada el 11/10 (10 días) y otra abierta el 2/11 y cerrada el 22/11 (20 días)."""
+    octubre = datos.busqueda(abierta=date(2026, 10, 1), estado="Ganada")
+    datos.ingreso(octubre, datetime(2026, 10, 11, 12))
+    noviembre = datos.busqueda(abierta=date(2026, 11, 2), estado="Ganada")
+    datos.ingreso(noviembre, datetime(2026, 11, 22, 12))
+
+
+def test_el_tiempo_de_cierre_se_agrupa_por_la_fecha_del_cierre(db_session, empresa, admin, datos):
+    _cierres_de_octubre_y_noviembre(datos)
+
+    def evolucion(agrupacion):
+        cierre = _metricas(db_session, empresa, admin, periodo="2026", agrupacion=agrupacion).tiempo_cierre
+        return {m.mes: (m.busquedas_cerradas, m.promedio_dias) for m in cierre.evolucion}
+
+    mensual = evolucion("mes")
+    assert len(mensual) == 11 and mensual["2026-10"] == (1, 10.0) and mensual["2026-11"] == (1, 20.0)
+    assert mensual["2026-03"] == (0, None)  # un período sin datos queda vacío, no se inventa un valor
+
+    trimestral = evolucion("trimestre")
+    assert list(trimestral) == ["2026-T1", "2026-T2", "2026-T3", "2026-T4"]
+    assert trimestral["2026-T4"] == (2, 15.0) and trimestral["2026-T1"] == (0, None)
+
+    assert evolucion("anio") == {"2026": (2, 15.0)}  # el promedio ponderado de los dos cierres
+
+
+def test_el_promedio_del_periodo_no_depende_de_la_agrupacion(db_session, empresa, admin, datos):
+    _cierres_de_octubre_y_noviembre(datos)
+
+    promedios = {
+        a: _metricas(db_session, empresa, admin, periodo="2026", agrupacion=a).tiempo_cierre.promedio_dias
+        for a in ("mes", "trimestre", "anio")
+    }
+
+    assert set(promedios.values()) == {15.0}
+
+
+def test_el_volumen_gerencial_sigue_siendo_mensual_con_cualquier_agrupacion(db_session, empresa, admin, datos):
+    _cierres_de_octubre_y_noviembre(datos)
+
+    for agrupacion in ("mes", "trimestre", "anio"):
+        gerencial = _metricas(db_session, empresa, admin, periodo="2026", agrupacion=agrupacion).gerencial
+        cerradas = {v.mes: v.cerradas for v in gerencial.volumen}
+        assert cerradas["2026-10"] == 1 and cerradas["2026-11"] == 1 and len(cerradas) == 11
+
+
+def test_el_embudo_agrupa_por_la_cohorte_de_ingreso_al_proceso(db_session, empresa, admin, datos):
+    busqueda = datos.busqueda(abierta=date(2026, 10, 1))
+    # entró en octubre y llegó a entrevistas en noviembre: sigue en la cohorte de octubre
+    avanzo = datos.postulacion(busqueda, creada=OCTUBRE)
+    datos.movimientos(avanzo, *FLUJO[1:3], desde=NOVIEMBRE)
+    datos.postulacion(busqueda, creada=NOVIEMBRE)
+
+    def evolucion(agrupacion):
+        embudo = _metricas(db_session, empresa, admin, periodo="2026", agrupacion=agrupacion).embudo
+        return {m.mes: (m.postulados, m.entrevistas) for m in embudo.evolucion}
+
+    mensual = evolucion("mes")
+    assert mensual["2026-10"] == (1, 1) and mensual["2026-11"] == (1, 0) and mensual["2026-05"] == (0, 0)
+    trimestral = evolucion("trimestre")
+    assert trimestral["2026-T4"] == (2, 1) and trimestral["2026-T2"] == (0, 0)
+    assert evolucion("anio") == {"2026": (2, 1)}
+
+
+def test_la_agrupacion_trimestral_y_anual_con_todos_los_anios(db_session, empresa, admin, datos):
+    busqueda = datos.busqueda(abierta=date(2025, 2, 1))
+    datos.postulacion(busqueda, creada=datetime(2025, 2, 10, 12))
+    datos.postulacion(busqueda, creada=NOVIEMBRE)
+
+    def claves(agrupacion):
+        embudo = _metricas(db_session, empresa, admin, periodo="todos", agrupacion=agrupacion).embudo
+        return [m.mes for m in embudo.evolucion]
+
+    assert claves("anio") == ["2025", "2026"]
+    assert claves("trimestre")[0] == "2025-T1" and claves("trimestre")[-1] == "2026-T4"
+    assert len(claves("trimestre")) == 8
+
+
+def test_la_agrupacion_llega_por_la_api_y_se_valida(client, admin, empresa):
+    cabeceras = auth_headers(admin, empresa)
+    cuerpo = client.get(URL, params={"periodo": "2026", "agrupacion": "trimestre"}, headers=cabeceras).json()
+    assert cuerpo["filtros"]["agrupacion"] == "trimestre"
+    assert client.get(URL, params={"agrupacion": "semana"}, headers=cabeceras).status_code == 422
+    assert client.get(URL, headers=cabeceras).json()["filtros"]["agrupacion"] == "mes"

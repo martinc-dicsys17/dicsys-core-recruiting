@@ -60,7 +60,8 @@ class Datos:
         self.session.flush()
         return objeto
 
-    def busqueda(self, externo, titulo="Backend Python", empresa=None):
+    def busqueda(self, externo, titulo="Backend Python", empresa=None, **atributos):
+        """`atributos` pisa los de la búsqueda (area, seniority...); sin ellos quedan los de siempre del modelo."""
         return self._guardar(
             Solicitud(
                 empresa_id=(empresa or self.empresa).id,
@@ -69,10 +70,13 @@ class Datos:
                 estado="Abierta",
                 activo=True,
                 externo_id=externo.id,
+                **atributos,
             )
         )
 
-    def postulacion(self, busqueda, creador, *, etapa, estado="En proceso", motivo=None, movimientos=(), cambio=None):
+    def postulacion(
+        self, busqueda, creador, *, etapa, estado="En proceso", motivo=None, movimientos=(), cambio=None, presentado=None
+    ):
         """Candidato creado por `creador`, presentado en PRESENTADO, con su recorrido [(anterior, nueva, día)]."""
         candidato = self._guardar(
             Candidato(
@@ -95,7 +99,7 @@ class Datos:
                 estado=estado,
                 motivo_descarte=motivo,
                 fecha_cambio_etapa=cambio or (_dias(movimientos[-1][2]) if movimientos else PRESENTADO),
-                created_at=PRESENTADO,
+                created_at=presentado or PRESENTADO,
             )
         )
         for anterior, nueva, dia in movimientos:
@@ -316,3 +320,85 @@ def test_un_candidato_en_blacklist_no_figura_como_estancado_pero_conserva_su_his
     candidato.is_blacklist = False
     db_session.flush()
     assert indicadores() == (1, 1, 1)
+
+
+# --- Filtros generales: período, área y seniority (los mismos del dashboard de métricas) ------------------------------------
+
+
+def _postulaciones(client, admin, empresa, **filtros):
+    respuesta = client.get(URL, params=filtros, headers=auth_headers(admin, empresa))
+    assert respuesta.status_code == 200, respuesta.text
+    return respuesta.json()
+
+
+@pytest.fixture
+def con_dos_años(datos, externo):
+    """Una postulación presentada en enero de 2025 y otra en enero de 2026, en búsquedas de distinta área y seniority."""
+    tecnologia = datos.busqueda(externo, "Dev", area="Tecnologia", seniority="Senior")
+    calidad = datos.busqueda(externo, "QA", area="Calidad", seniority="Junior")
+    datos.postulacion(tecnologia, externo, etapa="Candidato")
+    datos.postulacion(calidad, externo, etapa="Candidato", presentado=datetime(2026, 1, 6, 12))
+    return tecnologia, calidad
+
+
+@pytest.mark.parametrize(
+    "periodo, esperadas",
+    [
+        ("2025-01", 1),  # un mes
+        ("2025-T1", 1),  # un trimestre
+        ("2025", 1),  # un año
+        ("2026-T1", 1),
+        ("2025-02", 0),
+        ("todos-01", 2),  # enero de todos los años (antes traía todo el historial sin mirar el mes)
+        ("todos-02", 0),
+        ("todos-T1", 2),
+        ("todos-T2", 0),
+        ("todos", 2),
+    ],
+)
+def test_el_periodo_del_equipo_externo_es_el_mismo_del_dashboard(client, admin, empresa, con_dos_años, periodo, esperadas):
+    assert _postulaciones(client, admin, empresa, periodo=periodo)["resumen"]["postulaciones"] == esperadas
+
+
+def test_area_y_seniority_filtran_el_equipo_externo_sin_distinguir_mayusculas_ni_tildes(client, admin, empresa, con_dos_años):
+    assert _postulaciones(client, admin, empresa, area="  TECNOLOGÍA ")["resumen"]["postulaciones"] == 1
+    assert _postulaciones(client, admin, empresa, area="Calidad")["resumen"]["postulaciones"] == 1
+    assert _postulaciones(client, admin, empresa, area="Marketing")["resumen"]["postulaciones"] == 0
+    assert _postulaciones(client, admin, empresa, seniority="senior")["resumen"]["postulaciones"] == 1
+    assert _postulaciones(client, admin, empresa, seniority="Junior")["resumen"]["postulaciones"] == 1
+    assert _postulaciones(client, admin, empresa, area="Calidad", seniority="Senior")["resumen"]["postulaciones"] == 0
+
+
+def test_los_tres_filtros_se_combinan_y_se_devuelven(client, admin, empresa, con_dos_años):
+    cuerpo = _postulaciones(client, admin, empresa, periodo="todos-01", area="Tecnologia", seniority="Senior")
+    assert cuerpo["resumen"]["postulaciones"] == 1
+    assert cuerpo["filtros"]["periodo"] == "TODOS-01" and cuerpo["filtros"]["area"] == "Tecnologia"
+    # el área solo se toma de la búsqueda: no se mezclan postulaciones de otra área aunque el período coincida
+    assert _postulaciones(client, admin, empresa, periodo="2026-01", area="Tecnologia")["resumen"]["postulaciones"] == 0
+
+
+def test_las_busquedas_asignadas_tambien_respetan_area_y_seniority(client, admin, empresa, con_dos_años, externo):
+    cuerpo = _postulaciones(client, admin, empresa, area="Tecnologia")
+    assert [e["busquedas_asignadas"] for e in cuerpo["externos"]] == [1]
+    # un externo sin nada en esa área deja de figurar (no queda en ceros por otro filtro)
+    assert _postulaciones(client, admin, empresa, area="Marketing")["externos"] == []
+
+
+def test_los_filtros_no_cruzan_empresas(client, db_session, admin, empresa, data_factory, externo):
+    otra = data_factory.empresa()
+    ajeno = data_factory.usuario()
+    ajena = Datos(db_session, otra)
+    busqueda = ajena.busqueda(ajeno, "Ajena", area="Tecnologia", seniority="Senior")
+    ajena.postulacion(busqueda, ajeno, etapa="Candidato")
+    propia = Datos(db_session, empresa).busqueda(externo, "Propia", area="Tecnologia", seniority="Senior")
+    Datos(db_session, empresa).postulacion(propia, externo, etapa="Candidato")
+
+    cuerpo = _postulaciones(client, admin, empresa, periodo="2025-01", area="Tecnologia", seniority="Senior")
+
+    assert cuerpo["resumen"]["postulaciones"] == 1
+    assert [e["usuario_id"] for e in cuerpo["externos"]] == [str(externo.id)]
+
+
+@pytest.mark.parametrize("periodo", ["2025-13", "todos-00", "2025-T5", "nov"])
+def test_un_periodo_invalido_del_equipo_externo_responde_422(client, admin, empresa, periodo):
+    assert client.get(URL, params={"periodo": periodo}, headers=auth_headers(admin, empresa)).status_code == 422

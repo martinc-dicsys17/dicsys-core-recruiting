@@ -28,6 +28,7 @@ interface Metricas {
   opciones: { areas: string[]; seniorities: string[] }
   embudo: { postulaciones: number; conversion_disponible: boolean; etapas: { clave: string; cantidad: number }[] }
   cancelacion: { busquedas_abiertas: number; canceladas: number; suspendidas: number }
+  aceptacion_ofertas: { ofertas_realizadas: number | null; ofertas_aceptadas: number | null }
   tiempo_cierre: { busquedas_cerradas: number }
 }
 
@@ -80,11 +81,14 @@ test.describe('perfil de Recruiting (reclutador)', () => {
     await expect(page.getByRole('tablist')).toHaveCount(0)
     await expect(page.getByText('Vista gerencial')).toHaveCount(0)
     await coincideConLaApi(page, await metricasApi(page, { periodo: MES }))
-    // la aceptación de ofertas no se inventa: todavía no se calcula con el registro de ofertas
-    await expect(page.getByTestId('kpi-ofertas-valor')).toHaveText(/No disponible/)
-    await expect(page.getByTestId('kpi-ofertas-motivo')).toHaveText(
-      'Todavía no se calcula: el registro de ofertas es reciente y las ofertas anteriores no quedaron registradas, así que no hay base confiable para medir cuántas se aceptan.',
-    )
+    // la aceptación de ofertas sale de las ofertas registradas; sin ninguna es «Sin datos», no un 0 % engañoso
+    const ofertas = (await metricasApi(page, { periodo: MES })).aceptacion_ofertas
+    if (ofertas.ofertas_realizadas) {
+      await expect(page.getByTestId('kpi-ofertas')).toContainText(`${ofertas.ofertas_aceptadas} aceptadas de ${ofertas.ofertas_realizadas} enviadas`)
+    } else {
+      await expect(page.getByTestId('kpi-ofertas-valor')).toHaveText(/Sin datos/)
+      await expect(page.getByTestId('kpi-ofertas')).toContainText('No hay ofertas enviadas en el período')
+    }
     // las secciones del Manager Dashboard (rol Administrador) no se muestran al rol Usuario
     await expect(page.getByTestId('panel-volumen')).toHaveCount(0)
     await expect(page.getByTestId('panel-externos')).toHaveCount(0)
@@ -188,7 +192,7 @@ test.describe('perfil de Recruiting (reclutador)', () => {
     await page.screenshot({ path: path.join(CAPTURAS, 'trimestre.png'), fullPage: true })
   })
 
-  test('el combo de área lista los departamentos de la empresa y no depende del período', async ({ page }) => {
+  test('el combo de área lista los departamentos de la empresa y las áreas de las búsquedas, y no depende del período', async ({ page }) => {
     const empresa = sql("select empresa_id from recruiting_oportunidades limit 1")[0]![0]!
     // En la base AISLADA: dos departamentos de la corrida (se borran al final)
     const nombres = ['Calidad E2E', 'Marketing E2E']
@@ -201,10 +205,12 @@ test.describe('perfil de Recruiting (reclutador)', () => {
       ).map((f) => f[0]!)
       await abrirDashboard(page)
       const api = await metricasApi(page, { periodo: MES })
-      expect(api.opciones.areas).toEqual(departamentos)
+      // todos los departamentos están, y las áreas de las búsquedas sin departamento equivalente también
+      expect(api.opciones.areas).toEqual(expect.arrayContaining(departamentos))
+      const areas = api.opciones.areas
 
       await page.getByTestId('filtro-area').click()
-      await expect(page.getByRole('option')).toHaveText(['Todas las áreas', ...departamentos])
+      await expect(page.getByRole('option')).toHaveText(['Todas las áreas', ...areas])
       await page.screenshot({ path: path.join(CAPTURAS, 'combo-areas.png') })
       await page.getByRole('option', { name: 'Calidad E2E', exact: true }).click()
       await expect(page).toHaveURL(/area=Calidad/)
@@ -214,7 +220,7 @@ test.describe('perfil de Recruiting (reclutador)', () => {
       await elegir(page, 'filtro-anio', 'Todos los años')
       await expect(page).toHaveURL(/periodo=todos-/)
       await page.getByTestId('filtro-area').click()
-      await expect(page.getByRole('option')).toHaveText(['Todas las áreas', ...departamentos])
+      await expect(page.getByRole('option')).toHaveText(['Todas las áreas', ...areas])
       await page.keyboard.press('Escape')
       await expect(etiquetaCombo(page, 'filtro-area')).toHaveText('Calidad E2E')
     } finally {
@@ -295,7 +301,16 @@ test.describe('EXTERNOS con el ítem Dashboard', () => {
     await ingresar(page, semilla().usuarios.externo)
     await abrirDashboard(page)
     const propias = await metricasApi(page, { periodo: MES })
-    expect(propias.cancelacion.busquedas_abiertas).toBe(1) // solo la asignada, aunque la empresa tenga más
+    // solo las que tiene asignadas (otros specs de la corrida pueden haberle asignado más), aunque la empresa tenga más
+    const externoId = sql(`select id from core_usuarios where email='${semilla().usuarios.externo.email}'`)[0]![0]!
+    const asignadas = Number(
+      sql(
+        `select count(*) from recruiting_oportunidades where externo_id='${externoId}' and deleted_at is null and activo ` +
+          `and to_char(fecha_creacion, 'YYYY-MM') = '${MES}'`,
+      )[0]![0],
+    )
+    expect(asignadas).toBeGreaterThanOrEqual(1)
+    expect(propias.cancelacion.busquedas_abiertas).toBe(asignadas)
     await coincideConLaApi(page, propias)
     await expect(page.getByTestId('dashboard-notas')).toContainText('tenés asignadas')
     // EXTERNOS no es administrador: ve el panel operativo, aunque entre por la URL vieja del Manager Dashboard

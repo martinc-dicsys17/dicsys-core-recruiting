@@ -20,13 +20,21 @@ Los grupos de permisos siguen controlando el acceso funcional (el ítem).
 """
 
 import uuid
-from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta
+from dataclasses import dataclass, field
+from datetime import date, datetime
 
 from sqlalchemy import Date, and_, case, cast, exists, func, literal, or_, select, union
 from sqlalchemy.orm import Session
 
 from backend.modules.nomina.models import Departamento
+from backend.modules.recruiting.filtros_dashboard import (
+    Periodo,
+    agrupar_meses,
+    clave_agrupada,
+    clave_area_texto,
+    condiciones_busqueda,
+    texto_area,
+)
 from backend.modules.recruiting.manager_dashboard import ETAPA_DESCARTE, ETAPAS_PIPELINE, normalizar_etapa
 from backend.modules.recruiting.models import (
     Candidato,
@@ -39,7 +47,6 @@ from backend.modules.recruiting.models import (
 )
 from backend.modules.recruiting.schemas import (
     ANIO_MINIMO_PERIODO,
-    PATRON_PERIODO,
     RecruitingMetricas,
     RecruitingMetricasFiltros,
     RMAceptacionOfertas,
@@ -55,27 +62,11 @@ from backend.modules.recruiting.schemas import (
     RMMayorCaida,
     RMOfertasDesglose,
     RMOpciones,
-    RMPeriodo,
     RMTiempoCierre,
     RMVolumenMes,
 )
 from backend.modules.recruiting.services import AlcanceRecruiting
 from backend.modules.usuarios.models import Usuario
-
-MESES = (
-    "Enero",
-    "Febrero",
-    "Marzo",
-    "Abril",
-    "Mayo",
-    "Junio",
-    "Julio",
-    "Agosto",
-    "Septiembre",
-    "Octubre",
-    "Noviembre",
-    "Diciembre",
-)
 
 ORDEN_ETAPA = {nombre: indice for indice, nombre in enumerate(ETAPAS_PIPELINE)}
 ORDEN_ENTREVISTA = ORDEN_ETAPA["Entrevista RRHH"]
@@ -113,23 +104,27 @@ ETAPAS_EMBUDO = (
 CRITERIO_CIERRE = (
     "Promedio de días calendario entre la apertura de la búsqueda (fecha de creación) y su cierre exitoso: el primer "
     "pase de un candidato a Ingreso registrado en el historial del Pipeline, que la cierra como Ganada. Solo búsquedas "
-    "Ganadas, ubicadas en el período por su fecha de cierre; las Canceladas, Suspendidas y abiertas no se promedian."
+    "Ganadas, ubicadas en el período por su fecha de cierre; las Canceladas, Suspendidas y abiertas no se promedian. En "
+    "la evolución, cada mes, trimestre o año agrupa por la fecha del cierre y promedia los cierres de ese tramo."
 )
 CRITERIO_EMBUDO = (
     "Cohorte de postulaciones (candidato + búsqueda) iniciadas en el período, contadas una vez cada una. Cada etapa "
     "cuenta las que la alcanzaron alguna vez según el historial de movimientos del Pipeline y la etapa actual: una "
     "postulación descartada o que volvió a una etapa anterior sigue contando en las etapas que alcanzó. Las "
     "postulaciones recientes pueden seguir avanzando, así que la conversión de un período en curso puede subir. Las "
-    "ofertas son la excepción: salen de las ofertas registradas, no de la etapa del Pipeline."
+    "ofertas son la excepción: salen de las ofertas registradas, no de la etapa del Pipeline. En la evolución, cada mes, "
+    "trimestre o año agrupa por la fecha en que la postulación entró al proceso."
 )
-CRITERIO_ACEPTACION = "Ofertas aceptadas / ofertas realizadas en el período × 100 (las pendientes de respuesta cuentan en el denominador)."
-MOTIVO_SIN_OFERTAS = (
-    "Todavía no se calcula: el registro de ofertas es reciente y las ofertas anteriores no quedaron registradas, así "
-    "que no hay base confiable para medir cuántas se aceptan."
+CRITERIO_ACEPTACION = (
+    "Ofertas aceptadas / total de ofertas enviadas × 100. El período es el de la fecha de envío: una oferta enviada en "
+    "noviembre y aceptada en diciembre sigue siendo de noviembre, con su estado de hoy. Cada oferta registrada cuenta "
+    "una vez (una postulación puede tener varias) y las pendientes cuentan en el total pero no como aceptadas. Solo "
+    "incluye las ofertas registradas en el Pipeline: las anteriores al registro no existen en el sistema."
 )
+MOTIVO_SIN_OFERTAS = "No hay ofertas enviadas en el período con estos filtros."
 DATO_NECESARIO_OFERTAS = (
-    "Se cargan desde el Pipeline («Registrar oferta»), con su fecha de envío, su resultado (pendiente, aceptada o "
-    "rechazada) y la fecha de respuesta. El indicador va a medirse cuando haya ofertas registradas suficientes."
+    "Las ofertas se cargan desde el Pipeline («Registrar oferta»), con su fecha de envío, su resultado (pendiente, "
+    "aceptada o rechazada) y la fecha de respuesta."
 )
 CRITERIO_CANCELACION = (
     "Búsquedas abiertas en el período (fecha de apertura) que hoy están Canceladas o Suspendidas, sobre el total de "
@@ -139,8 +134,9 @@ CRITERIO_CANCELACION = (
 LIMITACION_CANCELACION = "Se considera el estado actual, no la fecha en que ocurrió el cambio."
 CRITERIO_VOLUMEN = (
     "Abiertas: búsquedas por mes de apertura. Cerradas: búsquedas Ganadas por mes del primer pase a Ingreso. "
-    "Canceladas: búsquedas que hoy están Canceladas, ubicadas en el mes de apertura (el sistema no guarda la fecha "
-    "de la cancelación)."
+    "Canceladas y Suspendidas: búsquedas que hoy están en ese estado (cada una en uno solo, nunca en los dos), ubicadas "
+    "en el mes de apertura: el sistema no guarda la fecha de la cancelación ni de la suspensión. Las canceladas y "
+    "suspendidas también forman parte de las abiertas del mes (son las que se abrieron ese mes)."
 )
 CRITERIO_INGRESOS = (
     "Personas que pasaron a Ingreso, por mes del primer pase registrado en el historial del Pipeline; cada "
@@ -167,107 +163,6 @@ def usa_manager_dashboard(usuario: Usuario) -> bool:
     return usuario.rol == "admin"
 
 
-@dataclass(frozen=True)
-class Periodo:
-    """Mes, trimestre o año (todos los meses) de un año concreto o de todos los años (anio None): «Noviembre + Todos
-    los años» son todos los noviembres y «Todos los meses + Todos los años», todo el historial."""
-
-    tipo: str  # mes, trimestre o anio
-    anio: int | None
-    numero: int | None
-
-    @classmethod
-    def desde_clave(cls, clave: str | None, hoy: date) -> "Periodo":
-        """2026-11 (mes), 2026-T4 (trimestre), 2026 (año), con TODOS en lugar del año para todos los años; sin clave,
-        el mes de hoy. El esquema ya validó el formato."""
-        coincidencia = PATRON_PERIODO.match(clave.upper()) if clave else None
-        if not coincidencia:
-            return cls("mes", hoy.year, hoy.month)
-        anio = None if coincidencia["anio"] == "TODOS" else int(coincidencia["anio"])
-        if coincidencia["mes"]:
-            return cls("mes", anio, int(coincidencia["mes"]))
-        if coincidencia["trimestre"]:
-            return cls("trimestre", anio, int(coincidencia["trimestre"]))
-        return cls("anio", anio, None)
-
-    @property
-    def meses_del_anio(self) -> tuple[int, ...]:
-        if self.tipo == "mes":
-            return (self.numero,)
-        if self.tipo == "trimestre":
-            primer_mes = (self.numero - 1) * 3 + 1
-            return tuple(range(primer_mes, primer_mes + 3))
-        return tuple(range(1, 13))
-
-    @property
-    def desde(self) -> date | None:
-        return date(self.anio, self.meses_del_anio[0], 1) if self.anio is not None else None
-
-    @property
-    def hasta(self) -> date | None:
-        """Último día del período, inclusive."""
-        return _ultimo_dia(self.anio, self.meses_del_anio[-1]) if self.anio is not None else None
-
-    @property
-    def clave(self) -> str:
-        anio = f"{self.anio:04d}" if self.anio is not None else "todos"
-        if self.tipo == "mes":
-            return f"{anio}-{self.numero:02d}"
-        if self.tipo == "trimestre":
-            return f"{anio}-T{self.numero}"
-        return anio
-
-    @property
-    def etiqueta(self) -> str:
-        de = f"de {self.anio}" if self.anio is not None else "de todos los años"
-        if self.tipo == "mes":
-            return f"{MESES[self.numero - 1]} {de}"
-        if self.tipo == "trimestre":
-            return f"{self.numero}.º trimestre {de}"
-        return f"Año {self.anio}" if self.anio is not None else "Todo el historial"
-
-    def condicion(self, columna) -> list:
-        """Filtro del período sobre una fecha: el rango del año elegido o, con todos los años, el mes del año (sin
-        filtro para todo el historial). Sirve para columnas Date y DateTime."""
-        if self.anio is not None:
-            return [
-                columna >= datetime.combine(self.desde, time.min),
-                columna < datetime.combine(self.hasta + timedelta(days=1), time.min),
-            ]
-        if self.tipo == "anio":
-            return []
-        return [func.extract("month", columna).in_(self.meses_del_anio)]
-
-    def meses(self, hoy: date, primer_dato: date | None) -> list[str]:
-        """Meses del período (AAAA-MM) hasta el de hoy: los futuros no tienen datos que mostrar. Con todos los años,
-        desde el mes del primer dato (sin datos, desde el de hoy)."""
-        if self.anio is not None:
-            actual, hasta = self.desde, self.hasta
-        else:
-            actual, hasta = (primer_dato or hoy).replace(day=1), hoy
-        meses = []
-        while actual <= hasta and (actual.year, actual.month) <= (hoy.year, hoy.month):
-            if actual.month in self.meses_del_anio:
-                meses.append(f"{actual.year:04d}-{actual.month:02d}")
-            actual = date(actual.year + actual.month // 12, actual.month % 12 + 1, 1)
-        return meses
-
-    def esquema(self) -> RMPeriodo:
-        return RMPeriodo(
-            clave=self.clave,
-            tipo=self.tipo,
-            anio=self.anio,
-            numero=self.numero,
-            etiqueta=self.etiqueta,
-            desde=self.desde,
-            hasta=self.hasta,
-        )
-
-
-def _ultimo_dia(anio: int, mes: int) -> date:
-    return date(anio + mes // 12, mes % 12 + 1, 1) - timedelta(days=1)
-
-
 def _clave_mes(momento: datetime | date) -> str:
     return f"{momento.year:04d}-{momento.month:02d}"
 
@@ -276,23 +171,20 @@ def _pct(parte: int, total: int) -> float | None:
     return round(parte * 100.0 / total, 1) if total else None
 
 
-def _texto_area(columna):
-    """El área sin espacios de más (al principio, al final ni repetidos en el medio)."""
-    return func.regexp_replace(func.trim(columna), r"\s+", " ", "g")
-
-
-def _clave_area(columna):
-    """Clave para comparar áreas: la búsqueda guarda el área como texto libre (sin clave foránea a los departamentos),
-    así que «Administración», « administracion » y «ADMINISTRACION» son la misma. Ignora espacios, mayúsculas y
-    tildes."""
-    return func.translate(func.lower(_texto_area(columna)), "áéíóúü", "aeiouu")
-
-
 def _orden(columna, mapa: dict[str, int]):
     """Posición de la etapa en el flujo (0 = Candidato ... 8 = Ingreso); -1 para Descartados o un nombre desconocido.
     Los nombres de la base se normalizan en Python (acepta los legados: Postulado, Entrevista Técnica...) y la consulta
     usa el resultado como un CASE, así el cálculo sigue en la base."""
     return case(mapa, value=columna, else_=-1) if mapa else literal(-1)
+
+
+@dataclass(frozen=True)
+class _Cierres:
+    """Cierres exitosos del período por mes del cierre, y lo que quedó afuera (ver _cierres_por_mes)."""
+
+    por_mes: dict[str, tuple[int, int]] = field(default_factory=dict)  # AAAA-MM -> (cerradas, suma de días)
+    inconsistentes: int = 0
+    sin_registro: int = 0
 
 
 class MetricasDashboardService:
@@ -316,17 +208,14 @@ class MetricasDashboardService:
             Solicitud.deleted_at.is_(None),
             *alcance.filtro_busquedas(),
         ]
-        filtradas = list(visibles)
-        if filtros.area:
-            filtradas.append(_clave_area(Solicitud.area) == _clave_area(literal(filtros.area)))
-        if filtros.seniority:
-            # La búsqueda guarda el nombre del nivel del catálogo (recruiting_niveles_seniority), sin clave foránea
-            filtradas.append(func.lower(func.trim(Solicitud.seniority)) == filtros.seniority.lower())
+        filtradas = [*visibles, *condiciones_busqueda(filtros.area, filtros.seniority)]
 
         mapa = MetricasDashboardService._mapa_etapas(db, empresa_id)
         S = MetricasDashboardService
         primer_dato = S._primer_dato(db, empresa_id, visibles)
-        tiempo_cierre = S._tiempo_cierre(db, empresa_id, filtradas, periodo, hoy, primer_dato, mapa)
+        agrupacion = filtros.agrupacion
+        cierres = S._cierres_por_mes(db, empresa_id, filtradas, periodo, mapa)
+        tiempo_cierre = S._tiempo_cierre(cierres, periodo, hoy, primer_dato, agrupacion)
         notas = [
             "Las fechas se guardan en UTC; algunos movimientos cerca de la medianoche pueden aparecer en el mes "
             "siguiente.",
@@ -335,19 +224,16 @@ class MetricasDashboardService:
         if alcance.es_externo:
             notas.insert(0, "Las métricas cubren solo las búsquedas que tenés asignadas.")
         return RecruitingMetricas(
-            filtros=RMFiltrosAplicados(periodo=periodo.esquema(), area=filtros.area, seniority=filtros.seniority),
-            opciones=S._opciones(db, empresa_id, primer_dato, hoy),
-            tiempo_cierre=tiempo_cierre,
-            embudo=S._embudo(db, empresa_id, filtradas, periodo, hoy, primer_dato, mapa),
-            aceptacion_ofertas=RMAceptacionOfertas(
-                disponible=False,
-                motivo_no_disponible=MOTIVO_SIN_OFERTAS,
-                dato_necesario=DATO_NECESARIO_OFERTAS,
-                criterio=CRITERIO_ACEPTACION,
+            filtros=RMFiltrosAplicados(
+                periodo=periodo.esquema(), area=filtros.area, seniority=filtros.seniority, agrupacion=agrupacion
             ),
+            opciones=S._opciones(db, empresa_id, primer_dato, hoy, visibles),
+            tiempo_cierre=tiempo_cierre,
+            embudo=S._embudo(db, empresa_id, filtradas, periodo, hoy, primer_dato, mapa, agrupacion),
+            aceptacion_ofertas=S._aceptacion(db, empresa_id, filtradas, periodo),
             cancelacion=S._cancelacion(db, filtradas, periodo),
             gerencial=(
-                S._gerencial(db, empresa_id, filtradas, periodo, hoy, primer_dato, mapa, tiempo_cierre)
+                S._gerencial(db, empresa_id, filtradas, periodo, hoy, primer_dato, mapa, cierres.por_mes)
                 if usa_manager_dashboard(usuario)
                 else None
             ),
@@ -380,15 +266,11 @@ class MetricasDashboardService:
     # ---- tiempo promedio de cierre -------------------------------------------------------------------------------
 
     @staticmethod
-    def _tiempo_cierre(
-        db: Session,
-        empresa_id: uuid.UUID,
-        filtradas: list,
-        periodo: Periodo,
-        hoy: date,
-        primer_dato: date | None,
-        mapa: dict[str, int],
-    ) -> RMTiempoCierre:
+    def _cierres_por_mes(
+        db: Session, empresa_id: uuid.UUID, filtradas: list, periodo: Periodo, mapa: dict[str, int]
+    ) -> "_Cierres":
+        """Búsquedas Ganadas cuyo cierre (primer pase a Ingreso) cae en el período, por mes del cierre: cuántas y la suma
+        de sus días. Es la base del promedio, de su evolución (en cualquier agrupación) y de las cerradas del volumen."""
         nombres_ingreso = [nombre for nombre, orden in mapa.items() if orden == ORDEN_INGRESO]
         ganada = func.lower(func.trim(Solicitud.estado)) == "ganada"
 
@@ -435,20 +317,32 @@ class MetricasDashboardService:
             for fila in filas:
                 por_mes[_clave_mes(fila.mes)] = (fila.cerradas, int(fila.dias))
                 inconsistentes += fila.inconsistentes
+        return _Cierres(por_mes=por_mes, inconsistentes=inconsistentes, sin_registro=sin_registro or 0)
 
+    @staticmethod
+    def _tiempo_cierre(
+        cierres: "_Cierres", periodo: Periodo, hoy: date, primer_dato: date | None, agrupacion: str
+    ) -> RMTiempoCierre:
         def promedio(cerradas: int, dias: int) -> float | None:
             return round(dias / cerradas, 1) if cerradas else None
 
-        cerradas = sum(c for c, _ in por_mes.values())
+        # La evolución agrupa los cierres por la fecha del cierre (mes, trimestre o año) y promedia los de cada tramo
+        por_grupo: dict[str, tuple[int, int]] = {}
+        for mes, (cerradas, dias) in cierres.por_mes.items():
+            clave = clave_agrupada(mes, agrupacion)
+            anteriores = por_grupo.get(clave, (0, 0))
+            por_grupo[clave] = (anteriores[0] + cerradas, anteriores[1] + dias)
+
+        cerradas = sum(c for c, _ in cierres.por_mes.values())
         return RMTiempoCierre(
             busquedas_cerradas=cerradas,
-            promedio_dias=promedio(cerradas, sum(d for _, d in por_mes.values())),
-            ganadas_sin_registro_de_cierre=sin_registro or 0,
-            cierres_inconsistentes=inconsistentes,
+            promedio_dias=promedio(cerradas, sum(d for _, d in cierres.por_mes.values())),
+            ganadas_sin_registro_de_cierre=cierres.sin_registro,
+            cierres_inconsistentes=cierres.inconsistentes,
             evolucion=[
                 RMCierreMes(mes=clave, busquedas_cerradas=c, promedio_dias=promedio(c, d))
-                for clave in periodo.meses(hoy, primer_dato)
-                for c, d in [por_mes.get(clave, (0, 0))]
+                for clave in agrupar_meses(periodo.meses(hoy, primer_dato), agrupacion)
+                for c, d in [por_grupo.get(clave, (0, 0))]
             ],
             criterio=CRITERIO_CIERRE,
         )
@@ -464,6 +358,7 @@ class MetricasDashboardService:
         hoy: date,
         primer_dato: date | None,
         mapa: dict[str, int],
+        agrupacion: str = "mes",
     ) -> RMEmbudo:
         # Etapa más avanzada que registra el historial para cada postulación (agrupado: una fila por candidato y
         # búsqueda, así el join no duplica). Se mira también la etapa anterior de cada movimiento: la de un descarte
@@ -623,12 +518,16 @@ class MetricasDashboardService:
             ofertas_historicas_sin_registro=totales["historicas_sin_oferta"] if disponible else 0,
             advertencias=advertencias,
             distribucion_actual=MetricasDashboardService._distribucion(distribucion) if total else [],
+            # Cada mes, trimestre o año suma las postulaciones que entraron al proceso en ese tramo (la cohorte)
             evolucion=[
                 RMEmbudoMes(
-                    mes=clave,
-                    **{c: (getattr(por_mes[clave], c) if clave in por_mes else 0) for c, *_ in ETAPAS_EMBUDO},
+                    mes=grupo,
+                    **{
+                        c: sum(getattr(f, c) for m, f in por_mes.items() if clave_agrupada(m, agrupacion) == grupo)
+                        for c, *_ in ETAPAS_EMBUDO
+                    },
                 )
-                for clave in periodo.meses(hoy, primer_dato)
+                for grupo in agrupar_meses(periodo.meses(hoy, primer_dato), agrupacion)
             ]
             if disponible
             else [],
@@ -645,6 +544,40 @@ class MetricasDashboardService:
                 nombre = ETAPA_DESCARTE
             cantidades[nombre] = cantidades.get(nombre, 0) + cantidad
         return [RMDistribucionEtapa(etapa=nombre, cantidad=cantidad) for nombre, cantidad in cantidades.items()]
+
+    # ---- aceptación de ofertas -----------------------------------------------------------------------------------
+
+    @staticmethod
+    def _aceptacion(db: Session, empresa_id: uuid.UUID, filtradas: list, periodo: Periodo) -> RMAceptacionOfertas:
+        """Ofertas enviadas en el período (por fecha de envío) de las búsquedas filtradas, con su estado de hoy. Cada
+        registro vigente de recruiting_ofertas cuenta una vez; las dadas de baja no cuentan."""
+        total, aceptadas, pendientes, rechazadas = db.execute(
+            select(
+                func.count(),
+                func.count().filter(Oferta.estado == "Aceptada"),
+                func.count().filter(Oferta.estado == "Pendiente"),
+                func.count().filter(Oferta.estado == "Rechazada"),
+            )
+            .select_from(Oferta)
+            .join(Solicitud, Solicitud.id == Oferta.oportunidad_id)
+            .where(
+                Oferta.empresa_id == empresa_id,
+                Oferta.deleted_at.is_(None),
+                *filtradas,
+                *periodo.condicion(Oferta.fecha_envio),
+            )
+        ).one()
+        return RMAceptacionOfertas(
+            disponible=total > 0,
+            tasa=_pct(aceptadas, total),
+            ofertas_realizadas=total,
+            ofertas_aceptadas=aceptadas,
+            ofertas_pendientes=pendientes,
+            ofertas_rechazadas=rechazadas,
+            motivo_no_disponible=None if total else MOTIVO_SIN_OFERTAS,
+            dato_necesario=None if total else DATO_NECESARIO_OFERTAS,
+            criterio=CRITERIO_ACEPTACION,
+        )
 
     # ---- cancelación ---------------------------------------------------------------------------------------------
 
@@ -679,10 +612,10 @@ class MetricasDashboardService:
         hoy: date,
         primer_dato: date | None,
         mapa: dict[str, int],
-        tiempo_cierre: RMTiempoCierre,
+        cierres_por_mes: dict[str, tuple[int, int]],
     ) -> RMGerencial:
-        """Volumen de búsquedas e ingresos por mes. Las cerradas salen de la evolución del tiempo de cierre (mismo
-        criterio); abiertas, canceladas e ingresos, de una consulta agregada cada uno."""
+        """Volumen de búsquedas e ingresos por mes. Las cerradas salen de los cierres del tiempo de cierre (mismo
+        criterio); abiertas, canceladas, suspendidas e ingresos, de una consulta agregada cada uno."""
         mes_apertura = func.date_trunc("month", Solicitud.fecha_creacion)
         estado = func.lower(func.trim(Solicitud.estado))
         aperturas = {
@@ -692,6 +625,7 @@ class MetricasDashboardService:
                     mes_apertura.label("mes"),
                     func.count().label("abiertas"),
                     func.count().filter(estado == "cancelada").label("canceladas"),
+                    func.count().filter(estado == "suspendida").label("suspendidas"),
                 )
                 .where(*filtradas, *periodo.condicion(Solicitud.fecha_creacion))
                 .group_by(mes_apertura)
@@ -723,7 +657,7 @@ class MetricasDashboardService:
                 ).all()
             }
 
-        cerradas = {m.mes: m.busquedas_cerradas for m in tiempo_cierre.evolucion}
+        cerradas = {mes: c for mes, (c, _) in cierres_por_mes.items()}
         meses = periodo.meses(hoy, primer_dato)
         return RMGerencial(
             volumen=[
@@ -732,6 +666,7 @@ class MetricasDashboardService:
                     abiertas=aperturas[clave].abiertas if clave in aperturas else 0,
                     cerradas=cerradas.get(clave, 0),
                     canceladas=aperturas[clave].canceladas if clave in aperturas else 0,
+                    suspendidas=aperturas[clave].suspendidas if clave in aperturas else 0,
                 )
                 for clave in meses
             ],
@@ -760,18 +695,30 @@ class MetricasDashboardService:
         return min(fechas, default=None)
 
     @staticmethod
-    def _opciones(db: Session, empresa_id: uuid.UUID, primer_dato: date | None, hoy: date) -> RMOpciones:
-        """Áreas (departamentos de Nómina de la empresa activa), los niveles del catálogo de seniority y los años con
-        datos. Las áreas no dependen del período ni del alcance: son el catálogo de la empresa."""
+    def _opciones(
+        db: Session, empresa_id: uuid.UUID, primer_dato: date | None, hoy: date, visibles: list
+    ) -> RMOpciones:
+        """Áreas, niveles del catálogo de seniority y años con datos. Las áreas son los departamentos de Nómina de la
+        empresa activa más las que figuran en las búsquedas que el usuario ve y no tienen departamento equivalente (el
+        área de una búsqueda es texto libre): así ninguna búsqueda queda fuera del filtro. Dos escrituras de la misma
+        área (mayúsculas, tildes o espacios) son una sola opción; áreas distintas, como «Operaciones» y «Operaciones /
+        IT», no se unen. No dependen del período."""
         nombre = func.trim(Departamento.nombre)
-        areas = list(
-            db.scalars(
-                select(nombre)
-                .where(Departamento.empresa_id == empresa_id, Departamento.deleted_at.is_(None), nombre != "")
-                .distinct()
-                .order_by(nombre)
-            ).all()
-        )
+        departamentos = db.scalars(
+            select(nombre)
+            .where(Departamento.empresa_id == empresa_id, Departamento.deleted_at.is_(None), nombre != "")
+            .distinct()
+        ).all()
+        de_busquedas = db.scalars(
+            select(texto_area(Solicitud.area)).where(*visibles, Solicitud.area.isnot(None)).distinct()
+        ).all()
+        por_clave: dict[str, str] = {}
+        # Primero los departamentos (su escritura manda) y después lo que solo aparece en las búsquedas
+        for texto in (*sorted(departamentos), *sorted(de_busquedas)):
+            limpio = " ".join(texto.split())
+            if limpio:
+                por_clave.setdefault(clave_area_texto(limpio), limpio)
+        areas = [por_clave[clave] for clave in sorted(por_clave)]
         # Catálogo global (sin empresa_id), en su orden: Trainee, Junior, Semi Senior, Senior
         seniorities = list(
             db.scalars(select(RecruitingNivelSeniority.nombre).order_by(RecruitingNivelSeniority.id)).all()

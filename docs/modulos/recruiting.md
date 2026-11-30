@@ -64,8 +64,12 @@ avisos», que abre el caso (también para las notificaciones ya enviadas).
   primero al actual): `2026-11` (noviembre de 2026), `2026-T4` (4.º trimestre de 2026), `2026` (todo 2026), `todos-11`
   (todos los noviembres), `todos-T4` (los 4.º trimestres de todos los años) y `todos` (todo el historial); sin él, el
   mes actual.
-  `area` (las opciones son los departamentos de Nómina de la empresa activa, `nomina_departamentos`; el filtro
-  compara con el área de la búsqueda sin distinguir espacios, mayúsculas ni tildes) y `seniority` (catálogo
+  `area` (las opciones son los departamentos de Nómina de la empresa activa, `nomina_departamentos`, más las áreas de las
+  búsquedas que no tienen un departamento equivalente, porque el área de la búsqueda es texto libre: así ninguna búsqueda
+  queda fuera del filtro. El filtro compara sin distinguir espacios, mayúsculas ni tildes y nada más: «Operaciones» y
+  «Operaciones / IT» son áreas distintas. La normalización vive en `filtros_dashboard.py`, que también usa el análisis de
+  externos), `agrupacion` (`mes`, `trimestre` o `anio`: cómo se agrupan las evoluciones del tiempo de cierre y del
+  embudo; solo el rol Administrador la elige, con un período que abarque más de un mes) y `seniority` (catálogo
   `recruiting_niveles_seniority`, en su orden: la búsqueda guarda el nombre del nivel, sin clave foránea, y se compara
   sin espacios ni mayúsculas). La pantalla no tiene selector de vistas: muestra todas las métricas en una sola página
   (un `vista` de un enlace anterior se ignora). Con «Todos los años», los gráficos mensuales van del primer dato al
@@ -88,7 +92,7 @@ puede calcular con el modelo de datos actual. Todo se agrega en la base con un n
 |---|---|---|
 | Tiempo promedio de cierre | Promedio de días calendario entre la apertura y el cierre exitoso, filtrado por fecha de cierre | `recruiting_oportunidades.fecha_creacion`; cierre = primer movimiento a Ingreso en `recruiting_historial_pipeline` (es el que pasa la búsqueda a Ganada). Solo búsquedas Ganadas |
 | Embudo de conversión | Cohorte de postulaciones (candidato + búsqueda) iniciadas en el período; cada etapa cuenta las que la alcanzaron alguna vez; conversión y pérdida entre etapas y la mayor caída | `recruiting_gestionBusqueda` (una fila por candidato y búsqueda, restricción única) y `recruiting_historial_pipeline` (etapa nueva y anterior de cada movimiento) más la etapa actual |
-| Aceptación de ofertas | Ofertas aceptadas / ofertas realizadas × 100 | **Todavía sin calcular en el Dashboard** (ya hay datos en `recruiting_ofertas`; ver limitaciones) |
+| Aceptación de ofertas | Ofertas Aceptadas / total de ofertas enviadas (Pendientes, Aceptadas y Rechazadas) × 100. El período es la **fecha de envío** y cada oferta cuenta con su estado de hoy; cada registro vigente cuenta una vez (una postulación puede tener varias). Sin ofertas es «Sin datos», no 0 % | `recruiting_ofertas` (sin las dadas de baja), de las búsquedas que pasan área, seniority y alcance |
 | Cancelación de búsquedas | Búsquedas abiertas en el período que hoy están Canceladas o Suspendidas / búsquedas abiertas en el período × 100 | `recruiting_oportunidades.estado` y `fecha_creacion` |
 
 Etapas del embudo: **Postulados** (todas las de la cohorte), **Llegaron a entrevistas** (Entrevista RRHH o
@@ -124,8 +128,19 @@ postulación. Una postulación descartada o que volvió atrás sigue contando en
 
 ### Limitaciones del modelo de datos
 
-- **Aceptación de ofertas**: las ofertas se registran desde que existe `recruiting_ofertas`; las anteriores no se
-  pueden reconstruir. El indicador «Aceptación de ofertas» del Dashboard todavía no se calcula con ese registro.
+- **Aceptación de ofertas**: solo hay ofertas desde que existe `recruiting_ofertas`; las anteriores no se pueden
+  reconstruir, así que un período anterior al registro da «Sin datos». La tarjeta está en el Dashboard Operativo (el
+  Manager Dashboard no la incluye).
+- **Evoluciones por mes, trimestre o año**: el tiempo de cierre agrupa por la **fecha del cierre** (el primer pase a
+  Ingreso) y promedia los cierres de cada tramo (promedio ponderado, no promedio de promedios); el embudo agrupa por la
+  **fecha en que la postulación entró al proceso** (la cohorte). Un tramo sin datos queda vacío. El volumen y los ingresos
+  del Manager Dashboard siguen siendo mensuales.
+- **Volumen de búsquedas**: abiertas, cerradas, canceladas y suspendidas por mes. Canceladas y suspendidas son estados
+  actuales distintos (una búsqueda está en uno solo), ubicados en el mes de apertura porque no se guarda la fecha del
+  cambio de estado, y forman parte de las abiertas del mes. La tasa de cancelación sigue siendo (canceladas +
+  suspendidas) / búsquedas abiertas en el período.
+- **Equipo externo**: respeta el período (de un año o de todos), el área y el seniority de la búsqueda con el mismo
+  criterio que el resto; sigue acotado a la empresa activa y al rol Administrador.
 - **Ingresos y vacantes**: el primer ingreso cierra la búsqueda como Ganada aunque tenga más de una vacante (`vacantes` no
   se aplica), y no hay fecha real de incorporación: se usa el pase a Ingreso.
 - **Cancelación**: no hay historial de estados de búsqueda (ni fecha de cancelación o suspensión; `updated_at` no
