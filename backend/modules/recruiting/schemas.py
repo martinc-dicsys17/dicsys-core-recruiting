@@ -13,6 +13,7 @@ from typing import List, Literal, Optional
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
 from backend.core.paginacion import Pagina
+from backend.modules.recruiting.estados_busqueda_services import tipo_de_cierre
 
 
 class RecruitingDashboardKpis(BaseModel):
@@ -901,6 +902,13 @@ def _tipo_de_busqueda(valor: Optional[str]) -> Optional[str]:
     raise ValueError("El tipo de búsqueda debe ser «Potencial» o «Efectiva»")
 
 
+# Las seis categorías del motivo de un cambio de estado (las mismas que acepta recruiting_historial_estados_busqueda;
+# una prueba verifica que coincidan con CATEGORIAS_MOTIVO_ESTADO_BUSQUEDA)
+CategoriaMotivoEstado = Literal[
+    "decision_cliente", "cambio_prioridades", "presupuesto", "cubierta_otro_medio", "decision_recruiting", "otros"
+]
+
+
 class OportunidadCreate(BaseModel):
     """Alta de una búsqueda. La fecha de creación y la de asignación las fija siempre el backend."""
 
@@ -941,6 +949,9 @@ class OportunidadUpdate(BaseModel):
     cliente: Optional[str] = Field(None, min_length=2, max_length=150)
     titulo: Optional[str] = Field(None, min_length=2, max_length=200)
     estado: Optional[str] = Field(None, max_length=50)
+    # Por qué cambia el estado: obligatoria al suspender, cancelar o cerrar anticipadamente (Ganada con vacantes pendientes)
+    motivo_categoria: Optional[CategoriaMotivoEstado] = None
+    motivo_descripcion: Optional[str] = Field(None, max_length=1000)
     recruiter_nombre: Optional[str] = Field(None, max_length=150)
     lider_nombre: Optional[str] = Field(None, max_length=150)
     area: Optional[str] = Field(None, max_length=150)
@@ -989,6 +1000,11 @@ class OportunidadResponse(BaseModel):
     seniority: Optional[str] = None
     modalidad: Optional[str] = None
     vacantes: int = 1
+    # Se calculan desde las incorporaciones confirmadas (no hay contador aparte)
+    vacantes_cubiertas: int = 0
+    vacantes_pendientes: int = 1
+    # Solo en una búsqueda Ganada: cerrada al cubrir todas sus vacantes o anticipadamente, con vacantes pendientes
+    cierre: Optional[Literal["vacantes_cubiertas", "anticipado"]] = None
     rango: Optional[str] = None
     prioridad: Optional[str] = None
     tipo: str = "Efectiva"
@@ -1019,6 +1035,8 @@ class OportunidadResponse(BaseModel):
             return str(valor) if valor else None
 
         externo = obj.externo_rel if obj.externo_id else None
+        vacantes = int(obj.vacantes or 1)
+        cubiertas = int(getattr(obj, "vacantes_cubiertas", 0) or 0)
         return cls(
             id=str(obj.id),
             empresa_id=str(obj.empresa_id),
@@ -1036,7 +1054,10 @@ class OportunidadResponse(BaseModel):
             puesto=obj.puesto,
             seniority=obj.seniority,
             modalidad=obj.modalidad,
-            vacantes=int(obj.vacantes or 1),
+            vacantes=vacantes,
+            vacantes_cubiertas=cubiertas,
+            vacantes_pendientes=max(0, vacantes - cubiertas),
+            cierre=tipo_de_cierre(obj.estado, vacantes, cubiertas),
             rango=obj.rango,
             prioridad=obj.prioridad,
             tipo=obj.tipo or "Efectiva",
@@ -1144,6 +1165,9 @@ class CandidatoEnBusqueda(BaseModel):
     feedback_etapa: Optional[str] = None
     pretension_salarial_bruta_ars: Optional[int] = None
     fecha_cambio_etapa: Optional[datetime] = None
+    # Incorporación real de esta postulación (None = sin confirmar; el grupo EXTERNOS no la ve)
+    fecha_incorporacion: Optional[date] = None
+    ingreso_confirmado_at: Optional[datetime] = None
     created_at: datetime
     updated_at: datetime
     cv_url: Optional[str] = None
@@ -1218,6 +1242,7 @@ class PermisosPipeline(BaseModel):
     puede_ver_smart_matching: bool
     puede_cargar_cv_general: bool
     puede_cargar_cv_en_busqueda: bool
+    puede_confirmar_incorporacion: bool
 
 
 class ContadoresEtapas(BaseModel):
@@ -1281,6 +1306,8 @@ class PipelineDeCandidato(BaseModel):
     estado: str
     pretension_salarial_bruta_ars: Optional[int] = None
     presentado_por: Optional[str] = None
+    fecha_incorporacion: Optional[date] = None
+    ingreso_confirmado_at: Optional[datetime] = None
 
 
 class CambiarEtapaRequest(BaseModel):
@@ -1727,3 +1754,87 @@ class HistorialCargaCVArchivoItem(BaseModel):
 class HistorialCargaCVDetalle(BaseModel):
     operacion: HistorialCargaCVItem
     archivos: List[HistorialCargaCVArchivoItem]
+
+
+# ---------------------------------------------------------------------------
+# Historial de estados de una búsqueda e incorporación real de una postulación
+# ---------------------------------------------------------------------------
+
+
+class HistorialEstadoItem(BaseModel):
+    """Un cambio de estado de una búsqueda: qué cambió, cuándo, quién y por qué."""
+
+    id: uuid.UUID
+    estado_anterior: Optional[str] = Field(None, description="None en el alta de la búsqueda")
+    estado_nuevo: str
+    fecha_cambio: datetime
+    usuario_id: Optional[uuid.UUID] = None
+    usuario_nombre: Optional[str] = None
+    motivo_categoria: Optional[CategoriaMotivoEstado] = None
+    motivo_descripcion: Optional[str] = None
+    cierre: Optional[Literal["vacantes_cubiertas", "anticipado"]] = Field(
+        None, description="Solo en el paso a Ganada: sola al cubrir las vacantes o anticipada"
+    )
+
+
+class IncorporacionConfirmar(BaseModel):
+    """Confirmar que la persona empezó a trabajar: la fecha real de incorporación (no futura)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    fecha_incorporacion: date
+    motivo: Optional[str] = Field(None, max_length=500, description="Observación opcional de la confirmación")
+
+
+class IncorporacionCorregir(BaseModel):
+    """Corregir la fecha de una incorporación ya confirmada: el motivo es obligatorio."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    fecha_incorporacion: date
+    motivo: str = Field(..., min_length=3, max_length=500)
+
+    @field_validator("motivo")
+    @classmethod
+    def motivo_con_texto(cls, v: str) -> str:
+        limpio = " ".join(v.split())
+        if len(limpio) < 3:
+            raise ValueError("Indicá el motivo de la corrección")
+        return limpio
+
+
+class IncorporacionHistorialItem(BaseModel):
+    id: uuid.UUID
+    fecha_anterior: Optional[date] = Field(None, description="None en la primera confirmación")
+    fecha_nueva: date
+    usuario_id: Optional[uuid.UUID] = None
+    usuario_nombre: Optional[str] = None
+    fecha_modificacion: datetime
+    motivo: Optional[str] = None
+
+
+class IncorporacionResponse(BaseModel):
+    """Incorporación de una postulación (candidato + búsqueda) y el estado de las vacantes de la búsqueda."""
+
+    gestion_id: uuid.UUID
+    oportunidad_id: uuid.UUID
+    candidato_id: uuid.UUID
+    etapa_actual: str
+    # Puede confirmarse: llegó a Ingreso, todavía no está confirmada y la búsqueda admite cambios
+    confirmable: bool
+    confirmada: bool
+    fecha_incorporacion: Optional[date] = None
+    ingreso_confirmado_at: Optional[datetime] = None
+    ingreso_confirmado_por_id: Optional[uuid.UUID] = None
+    ingreso_confirmado_por: Optional[str] = None
+    fecha_incorporacion_actualizada_at: Optional[datetime] = None
+    fecha_incorporacion_actualizada_por_id: Optional[uuid.UUID] = None
+    fecha_incorporacion_actualizada_por: Optional[str] = None
+    historial: List[IncorporacionHistorialItem] = Field(default_factory=list)
+    busqueda_estado: str
+    vacantes: int
+    vacantes_cubiertas: int
+    vacantes_pendientes: int
+    busqueda_cerrada_por_esta_operacion: bool = Field(
+        False, description="La confirmación cubrió la última vacante y cerró la búsqueda como Ganada"
+    )

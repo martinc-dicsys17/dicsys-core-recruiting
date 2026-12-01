@@ -49,7 +49,11 @@ defineProps<{
           </div>
           <div class="flex items-center gap-1.5">
             <Users class="w-4 h-4 text-dark-400" />
-            <span>Vacantes: <strong class="text-dark-800">{{ op.vacantes || 1 }}</strong></span>
+            <span data-testid="vacantes-pipeline"
+              >Vacantes: <strong class="text-dark-800">{{ op.vacantes || 1 }}</strong>
+              · cubiertas: <strong class="text-emerald-700">{{ op.vacantes_cubiertas ?? 0 }}</strong>
+              · pendientes: <strong class="text-amber-700">{{ op.vacantes_pendientes ?? op.vacantes ?? 1 }}</strong></span
+            >
           </div>
           <div v-show="op.seniority" class="flex items-center gap-1.5">
             <BarChart2 class="w-4 h-4 text-dark-400" />
@@ -73,7 +77,7 @@ defineProps<{
         </a>
       </div>
     </div>
-    <!-- Búsqueda Ganada: cerrada automáticamente al confirmar el Ingreso de un candidato (solo consulta) -->
+    <!-- Búsqueda Ganada: cerrada al cubrir todas sus vacantes o anticipadamente (solo consulta) -->
     <div
       v-if="ganada"
       data-testid="aviso-busqueda-ganada"
@@ -83,8 +87,13 @@ defineProps<{
       <div>
         <p class="font-bold">Búsqueda Ganada y cerrada</p>
         <p class="text-xs mt-0.5">
-          Un candidato llegó a la etapa Ingreso. Los candidatos quedan visibles solo para consulta: no se pueden agregar
-          nuevos, moverlos de etapa, descartarlos ni reingresarlos.
+          {{
+            op.cierre === 'anticipado'
+              ? `Cerrada anticipadamente con vacantes pendientes (${op.vacantes_cubiertas ?? 0} de ${op.vacantes ?? 1} cubiertas).`
+              : `Se cubrieron todas las vacantes (${op.vacantes_cubiertas ?? 0} de ${op.vacantes ?? 1}).`
+          }}
+          Los candidatos quedan visibles solo para consulta: no se pueden agregar nuevos, moverlos de etapa, descartarlos
+          ni reingresarlos.
         </p>
       </div>
     </div>

@@ -61,9 +61,15 @@ const DATO = 'text-xs font-semibold text-dark-400 mb-0.5'
         <p :class="DATO">Modalidad de Trabajo</p>
         <p class="font-medium text-dark-800">{{ etiquetaDato(datos.modalidad || 'Remoto') }}</p>
       </div>
-      <div>
+      <div data-testid="vacantes">
         <p :class="DATO">Vacantes</p>
-        <p class="font-medium text-dark-800">{{ datos.vacantes || 1 }} posición(es)</p>
+        <p class="font-medium text-dark-800">
+          <span data-testid="vacantes-total">{{ datos.vacantes || 1 }} posición(es)</span>
+          <span class="text-dark-500"> · </span>
+          <span class="text-emerald-700" data-testid="vacantes-cubiertas">{{ datos.vacantes_cubiertas ?? 0 }} cubierta(s)</span>
+          <span class="text-dark-500"> · </span>
+          <span class="text-amber-700" data-testid="vacantes-pendientes">{{ datos.vacantes_pendientes ?? datos.vacantes ?? 1 }} pendiente(s)</span>
+        </p>
       </div>
       <div>
         <p :class="DATO">Rango Salarial Pretendido</p>

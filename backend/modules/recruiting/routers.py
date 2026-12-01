@@ -44,6 +44,7 @@ from backend.modules.recruiting.parametros_services import (
     SkillsAbm,
     exigir_parametros,
 )
+from backend.modules.recruiting.incorporaciones_services import IncorporacionService
 from backend.modules.recruiting.ofertas_services import OfertaService
 from backend.modules.recruiting.pipeline_services import (
     AltaEnBusquedaService,
@@ -110,7 +111,11 @@ from backend.modules.recruiting.schemas import (
     DesvinculacionCandidatoResponse,
     EtapaArchivoResponse,
     ExternoDisponibleResponse,
+    HistorialEstadoItem,
     HistorialPipelineItem,
+    IncorporacionConfirmar,
+    IncorporacionCorregir,
+    IncorporacionResponse,
     LoteCargaMasivaResponse,
     ManagerDashboard,
     ManagerDashboardFiltros,
@@ -831,6 +836,24 @@ async def actualizar_oportunidad(
     return OportunidadResponse.from_model(solicitud)
 
 
+@router.get(
+    "/oportunidades/{oportunidad_id}/historial-estados",
+    response_model=List[HistorialEstadoItem],
+    operation_id="recruiting_oportunidades_historial_estados",
+    responses=responde(403, 404),
+    dependencies=[acceso_busquedas],
+)
+async def historial_estados_oportunidad(
+    oportunidad_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    empresa_id: uuid.UUID = Depends(get_empresa_activa),
+    current_user: Usuario = Depends(get_current_user),
+):
+    """Cambios de estado de la búsqueda, del más antiguo al más reciente: estado anterior y nuevo, fecha y hora, usuario
+    y motivo. 403 para el grupo EXTERNOS."""
+    return OportunidadService.historial_estados(db, empresa_id, oportunidad_id, current_user)
+
+
 @router.post(
     "/oportunidades/{oportunidad_id}/asignar",
     response_model=OportunidadResponse,
@@ -1364,6 +1387,71 @@ async def registrar_oferta(
     """Registra una oferta enviada (nace Pendiente). 409 si ya hay una Pendiente, el candidato está descartado o en
     Blacklist, o la búsqueda está Ganada; 403 para el grupo EXTERNOS."""
     return OfertaService.registrar(db, empresa_id, oportunidad_id, candidato_id, datos, current_user)
+
+
+# Incorporación real: se confirma y se corrige desde el Pipeline (mismo ítem y misma restricción para EXTERNOS).
+
+
+@router.get(
+    "/oportunidades/{oportunidad_id}/candidatos/{candidato_id}/incorporacion",
+    response_model=IncorporacionResponse,
+    operation_id="recruiting_incorporacion_obtener",
+    responses=responde(403, 404),
+    dependencies=[acceso_pipeline],
+)
+async def obtener_incorporacion(
+    oportunidad_id: uuid.UUID,
+    candidato_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    empresa_id: uuid.UUID = Depends(get_empresa_activa),
+    current_user: Usuario = Depends(get_current_user),
+):
+    """Estado de la incorporación de la postulación: fecha real, quién y cuándo la confirmó, correcciones y vacantes."""
+    return IncorporacionResponse(**IncorporacionService.obtener(db, empresa_id, oportunidad_id, candidato_id, current_user))
+
+
+@router.post(
+    "/oportunidades/{oportunidad_id}/candidatos/{candidato_id}/incorporacion",
+    response_model=IncorporacionResponse,
+    status_code=201,
+    operation_id="recruiting_incorporacion_confirmar",
+    responses=responde(400, 403, 404, 409, 422),
+    dependencies=[acceso_pipeline],
+)
+async def confirmar_incorporacion(
+    oportunidad_id: uuid.UUID,
+    candidato_id: uuid.UUID,
+    datos: IncorporacionConfirmar,
+    db: Session = Depends(get_db),
+    empresa_id: uuid.UUID = Depends(get_empresa_activa),
+    current_user: Usuario = Depends(get_current_user),
+):
+    """Confirma la incorporación real (fecha no futura) de un candidato que llegó a Ingreso. Al confirmar la última vacante
+    la búsqueda se cierra como Ganada. 409 si ya estaba confirmada o ya no quedan vacantes; 403 para el grupo EXTERNOS."""
+    return IncorporacionResponse(
+        **IncorporacionService.confirmar(db, empresa_id, oportunidad_id, candidato_id, datos, current_user)
+    )
+
+
+@router.put(
+    "/oportunidades/{oportunidad_id}/candidatos/{candidato_id}/incorporacion",
+    response_model=IncorporacionResponse,
+    operation_id="recruiting_incorporacion_corregir",
+    responses=responde(400, 403, 404, 409, 422),
+    dependencies=[acceso_pipeline],
+)
+async def corregir_incorporacion(
+    oportunidad_id: uuid.UUID,
+    candidato_id: uuid.UUID,
+    datos: IncorporacionCorregir,
+    db: Session = Depends(get_db),
+    empresa_id: uuid.UUID = Depends(get_empresa_activa),
+    current_user: Usuario = Depends(get_current_user),
+):
+    """Corrige la fecha de una incorporación ya confirmada (motivo obligatorio); la auditoría conserva la fecha anterior."""
+    return IncorporacionResponse(
+        **IncorporacionService.corregir(db, empresa_id, oportunidad_id, candidato_id, datos, current_user)
+    )
 
 
 @router.put(

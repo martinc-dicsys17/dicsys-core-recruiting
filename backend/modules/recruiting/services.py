@@ -26,6 +26,14 @@ from sqlalchemy.orm.attributes import set_committed_value
 from backend.core.utils import utc_now
 from backend.database import SessionLocal, engine
 from backend.modules.permisos.models import Grupo, usuario_grupo
+from backend.modules.recruiting.estados_busqueda_services import (
+    ESTADO_CANCELADA,
+    ESTADO_GANADA,
+    ESTADOS_DE_ALTA,
+    MENSAJE_BUSQUEDA_GANADA,
+    EstadoBusquedaService,
+    exigir_incorporacion_no_confirmada,
+)
 from backend.modules.recruiting.headline_cv import detectar_headline_cv, puesto_vigente_es_condicion
 from backend.modules.recruiting.models import (
     Candidato,
@@ -5249,9 +5257,9 @@ class OportunidadService:
     combos del formulario. Origen: SolicitudService del módulo original."""
 
     ESTADOS_VALIDOS = ("Abierta", "Pre-ingreso", "Suspendida", "Ganada", "Cancelada")
-    ESTADO_GANADA = "Ganada"
-    ESTADO_CANCELADA = "Cancelada"
-    MENSAJE_BUSQUEDA_GANADA = "La búsqueda está Ganada y cerrada: no admite cambios en su proceso de selección."
+    ESTADO_GANADA = ESTADO_GANADA
+    ESTADO_CANCELADA = ESTADO_CANCELADA
+    MENSAJE_BUSQUEDA_GANADA = MENSAJE_BUSQUEDA_GANADA
 
     # ---- reglas de acceso -------------------------------------------------
 
@@ -5286,13 +5294,6 @@ class OportunidadService:
         """Una búsqueda Ganada está cerrada: solo se consulta (409)."""
         if OportunidadService.es_ganada(solicitud):
             raise HTTPException(status_code=409, detail=OportunidadService.MENSAJE_BUSQUEDA_GANADA)
-
-    @staticmethod
-    def marcar_ganada(solicitud: Solicitud, usuario: Optional[str] = None) -> None:
-        """Cierre automático al llegar un candidato a Ingreso (una sola vacante); el commit lo hace quien llama."""
-        solicitud.estado = OportunidadService.ESTADO_GANADA
-        solicitud.updated_at = utc_now()
-        solicitud.updated_by = usuario
 
     # ---- consulta ----------------------------------------------------------
 
@@ -5346,16 +5347,24 @@ class OportunidadService:
 
     @staticmethod
     def get_by_id(
-        db: Session, empresa_id: uuid.UUID, id: uuid.UUID, current_user: Optional[Usuario] = None
+        db: Session,
+        empresa_id: uuid.UUID,
+        id: uuid.UUID,
+        current_user: Optional[Usuario] = None,
+        bloquear: bool = False,
     ) -> Solicitud:
         """Una búsqueda de la empresa activa (404 si no existe o es de otra empresa). El grupo EXTERNOS solo accede a
-        las que tiene asignadas (403). `q_activos` sale de los candidatos vigentes del pipeline."""
-        solicitud = (
+        las que tiene asignadas (403). `q_activos` sale de los candidatos vigentes del pipeline. Con `bloquear` la fila
+        queda bloqueada (FOR UPDATE) hasta el fin de la transacción y se lee su valor vigente: las operaciones que
+        dependen de las vacantes cubiertas o del estado de la búsqueda se hacen de a una."""
+        consulta = (
             db.query(Solicitud)
             .options(joinedload(Solicitud.externo_rel))
             .filter(Solicitud.id == id, Solicitud.empresa_id == empresa_id, Solicitud.deleted_at.is_(None))
-            .first()
         )
+        if bloquear:
+            consulta = consulta.with_for_update(of=Solicitud).populate_existing()
+        solicitud = consulta.first()
         if not solicitud:
             raise HTTPException(status_code=404, detail="La búsqueda no existe.")
         if current_user and usuario_es_grupo_externos(db, current_user, empresa_id):
@@ -5417,9 +5426,12 @@ class OportunidadService:
         """Deja en cada búsqueda sus contadores reales para la respuesta. No se marcan como cambio, así que un commit
         posterior no los guarda (los persiste `CandidatosDeBusquedaService.recalcular_metricas`)."""
         contadores = OportunidadService.contadores_pipeline(db, empresa_id, [s.id for s in solicitudes])
+        cubiertas = EstadoBusquedaService.vacantes_cubiertas(db, empresa_id, [s.id for s in solicitudes])
         for solicitud in solicitudes:
             for campo, valor in contadores[solicitud.id].items():
                 set_committed_value(solicitud, campo, valor)
+            # No es una columna: se calcula desde las incorporaciones confirmadas y solo viaja en la respuesta
+            solicitud.vacantes_cubiertas = cubiertas[solicitud.id]
 
     # ---- alta y edición ----------------------------------------------------
 
@@ -5467,6 +5479,13 @@ class OportunidadService:
             db, empresa_id, current_user, "Los usuarios del grupo EXTERNOS no pueden crear búsquedas"
         )
         OportunidadService._validar_estado(datos.estado)
+        if datos.estado not in ESTADOS_DE_ALTA:
+            # Ganada solo se alcanza por las incorporaciones (o el cierre anticipado)
+            raise HTTPException(
+                status_code=400,
+                detail=f"Una búsqueda no se crea en estado «{datos.estado}»: se cierra como Ganada al cubrir sus "
+                "vacantes o con el cierre anticipado.",
+            )
 
         cliente = datos.cliente.strip()
         titulo = datos.titulo.strip()
@@ -5527,7 +5546,13 @@ class OportunidadService:
             updated_by=usuario,
         )
         db.add(solicitud)
-        db.commit()
+        # La búsqueda y su primer movimiento del historial de estados se guardan juntos o no se guarda ninguno
+        try:
+            EstadoBusquedaService.registrar_alta(db, solicitud, current_user)
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
         db.refresh(solicitud)
         return solicitud
 
@@ -5543,24 +5568,26 @@ class OportunidadService:
         """Edita una búsqueda (409 si está Ganada). El grupo EXTERNOS solo la consulta: no edita ningún dato (403). El
         reclutador solo cambia con permiso de asignación y nunca se borra por esta vía (para eso está desasignar); la
         fecha de asignación la fija el backend."""
-        solicitud = OportunidadService.get_by_id(db, empresa_id, id, current_user=current_user)
+        solicitud = OportunidadService.get_by_id(db, empresa_id, id, current_user=current_user, bloquear=True)
         OportunidadService.exigir_no_externo(
             db, empresa_id, current_user, "Los usuarios del grupo EXTERNOS no pueden editar búsquedas"
         )
         OportunidadService.validar_no_ganada(solicitud)
 
         cambios = datos.model_dump(exclude_unset=True)
-        if "estado" in cambios and cambios["estado"]:
-            OportunidadService._validar_estado(cambios["estado"])
-            if cambios["estado"] == OportunidadService.ESTADO_CANCELADA:
+        # El motivo no es un dato de la búsqueda: va al movimiento del historial junto con el cambio de estado
+        categoria_motivo = cambios.pop("motivo_categoria", None)
+        descripcion_motivo = cambios.pop("motivo_descripcion", None)
+        estado_nuevo = cambios.pop("estado", None) or None
+        if estado_nuevo:
+            OportunidadService._validar_estado(estado_nuevo)
+            if estado_nuevo == OportunidadService.ESTADO_CANCELADA:
                 OportunidadService.exigir_no_externo(
                     db,
                     empresa_id,
                     current_user,
                     "Los usuarios del grupo EXTERNOS no pueden eliminar ni cancelar búsquedas",
                 )
-        else:
-            cambios.pop("estado", None)
         for obligatorio in ("cliente", "titulo"):
             if obligatorio in cambios:
                 cambios[obligatorio] = (cambios[obligatorio] or "").strip() or None
@@ -5595,13 +5622,51 @@ class OportunidadService:
                 cambios["recruiter_nombre"] = nuevo
                 cambios["fecha_asignacion"] = utc_now()
 
-        for clave, valor in cambios.items():
-            setattr(solicitud, clave, valor)
-        solicitud.updated_at = utc_now()
-        solicitud.updated_by = usuario
-        db.commit()
+        if "vacantes" in cambios:
+            # No se bajan las vacantes por debajo de las incorporaciones ya confirmadas
+            cubiertas = EstadoBusquedaService.vacantes_cubiertas(db, empresa_id, [solicitud.id])[solicitud.id]
+            if cambios["vacantes"] < cubiertas:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"La búsqueda ya tiene {cubiertas} incorporación(es) confirmada(s): "
+                    "las vacantes no pueden ser menos.",
+                )
+
+        # Los datos, el cambio de estado y su historial se guardan juntos: si algo falla no se guarda nada
+        try:
+            for clave, valor in cambios.items():
+                setattr(solicitud, clave, valor)
+            solicitud.updated_at = utc_now()
+            solicitud.updated_by = usuario
+            if estado_nuevo:
+                EstadoBusquedaService.cambiar(
+                    db, solicitud, estado_nuevo, current_user, categoria=categoria_motivo, descripcion=descripcion_motivo
+                )
+            if "vacantes" in cambios:
+                # Bajar las vacantes hasta las ya cubiertas cierra la búsqueda como al confirmar la última
+                db.flush()
+                EstadoBusquedaService.cerrar_si_cubrio_las_vacantes(db, solicitud, current_user)
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
         db.refresh(solicitud)
+        OportunidadService.aplicar_contadores_pipeline(db, empresa_id, [solicitud])
         return solicitud
+
+    # ---- historial de estados ------------------------------------------------
+
+    @staticmethod
+    def historial_estados(
+        db: Session, empresa_id: uuid.UUID, id: uuid.UUID, current_user: Optional[Usuario] = None
+    ) -> List[Dict[str, Any]]:
+        """Cronología de los cambios de estado de la búsqueda (quién, cuándo y por qué). El grupo EXTERNOS solo consulta
+        la búsqueda: no ve quién la gestiona ni los motivos internos (403)."""
+        OportunidadService.exigir_no_externo(
+            db, empresa_id, current_user, "Los usuarios del grupo EXTERNOS no pueden consultar el historial de estados"
+        )
+        solicitud = OportunidadService.get_by_id(db, empresa_id, id, current_user=current_user)
+        return EstadoBusquedaService.historial(db, empresa_id, solicitud.id)
 
     # ---- asignaciones ------------------------------------------------------
 
@@ -5917,6 +5982,9 @@ class CandidatosDeBusquedaService:
                         "feedback_etapa": None if ocultador.activo else g.feedback_etapa,
                         "pretension_salarial_bruta_ars": g.pretension_salarial_bruta_ars,
                         "fecha_cambio_etapa": g.fecha_cambio_etapa or g.updated_at,
+                        # La incorporación real no se muestra al grupo EXTERNOS
+                        "fecha_incorporacion": None if ocultador.activo else g.fecha_incorporacion,
+                        "ingreso_confirmado_at": None if ocultador.activo else g.ingreso_confirmado_at,
                         "created_at": g.created_at,
                         "updated_at": g.updated_at,
                         "cv_url": c.cv_url,
@@ -6042,7 +6110,8 @@ class CandidatosDeBusquedaService:
         desde_busqueda_asignada: bool = False,
     ) -> Postulacion:
         """Suma un candidato a una búsqueda Abierta: crea su postulación y su fila del pipeline, y deja la traza. Sumarlo
-        directo en Ingreso cierra la búsqueda (Ganada).
+        directo en Ingreso no cierra la búsqueda ni cubre una vacante: la incorporación se confirma aparte
+        (IncorporacionService).
 
         `desde_busqueda_asignada` es para el alta de un usuario EXTERNOS desde su búsqueda asignada (carga de CV o alta
         manual): el grupo EXTERNOS no asigna desde el listado, pero sí asocia el candidato que presenta, aunque la ficha
@@ -6139,9 +6208,6 @@ class CandidatosDeBusquedaService:
                     updated_by=usuario,
                 )
             )
-        if etapa_pipeline.casefold() == "ingreso":
-            OportunidadService.marcar_ganada(solicitud, usuario)
-
         db.flush()
         db.add(
             TransicionEstado(
@@ -6187,6 +6253,20 @@ class CandidatosDeBusquedaService:
         if not postulaciones:
             raise HTTPException(status_code=404, detail="El candidato no se encuentra asignado a esta búsqueda")
 
+        gestiones = (
+            db.query(GestionBusqueda)
+            .filter(
+                GestionBusqueda.empresa_id == empresa_id,
+                GestionBusqueda.oportunidad_id == solicitud.id,
+                GestionBusqueda.candidato_id == candidato.id,
+                GestionBusqueda.deleted_at.is_(None),
+            )
+            .all()
+        )
+        # Antes de tocar nada: quien ocupa una vacante no se desvincula
+        for g in gestiones:
+            exigir_incorporacion_no_confirmada(g, "desvincular al candidato de la búsqueda")
+
         ahora = utc_now()
         for p in postulaciones:
             db.add(
@@ -6205,16 +6285,6 @@ class CandidatosDeBusquedaService:
             p.activo = False
             p.updated_at = ahora
             p.updated_by = usuario
-        gestiones = (
-            db.query(GestionBusqueda)
-            .filter(
-                GestionBusqueda.empresa_id == empresa_id,
-                GestionBusqueda.oportunidad_id == solicitud.id,
-                GestionBusqueda.candidato_id == candidato.id,
-                GestionBusqueda.deleted_at.is_(None),
-            )
-            .all()
-        )
         for g in gestiones:
             g.deleted_at = ahora
             g.activo = False

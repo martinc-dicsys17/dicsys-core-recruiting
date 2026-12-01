@@ -16,7 +16,9 @@ vuelve atrás.
   falla, el backend no arranca. En un release la migración va como paso propio, antes del `up` (ver [Release](#release)).
 - La base es la de la app (`DATABASE_URL`). En la imagen, `ALEMBIC_CONFIG` apunta a `backend/alembic.ini`, así que
   `alembic <comando>` anda tal cual dentro del contenedor.
-- Los tests de los devs crean el esquema con `create_all`, que es más rápido. `backend/tests/integration/test_migraciones.py`
+- Los tests de los devs crean el esquema con `create_all`, que es más rápido (ojo: `create_all` crea las tablas que faltan
+  pero no agrega columnas a las que ya existen; si el Postgres de tests quedó levantado de una corrida anterior con el esquema
+  viejo, hay que bajarlo para que se recree: `docker compose -f docker-compose.test.yml down`). `backend/tests/integration/test_migraciones.py`
   prueba aparte la cadena de migraciones sobre bases nuevas:
   - upgrade desde cero;
   - `alembic check`;

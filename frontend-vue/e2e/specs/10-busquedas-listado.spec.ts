@@ -1,6 +1,7 @@
 import type { Page } from '@playwright/test'
 
 import { ADMIN, ClienteApi } from '../api'
+import { ganarBusqueda } from '../incorporaciones'
 import { estadoDe, expect, test } from '../fixtures'
 import { sql } from '../stack'
 
@@ -178,35 +179,51 @@ test.describe('filtros y paginación', () => {
 test.describe('acciones de fila (administrador)', () => {
   test.use({ storageState: estadoDe('admin') })
 
-  test('«Cancelar búsqueda»: pide confirmación; al cancelar no cambia nada', async ({ page }) => {
+  test('«Cancelar búsqueda»: abre el modal del motivo; al volver no cambia nada ni se registra un movimiento', async ({ page }) => {
     const b = await crearBusqueda(`Cancelar Rechazado E2E ${SUFIJO}`)
     await abrir(page, `?busqueda=${encodeURIComponent(b.titulo)}`)
-    page.once('dialog', (d) => {
-      expect(d.message()).toContain(`cancelar la búsqueda "${b.titulo}"`)
-      void d.dismiss()
-    })
     await page.locator(FILAS).getByTestId('cancelar-busqueda').click()
+    const modal = page.getByTestId('modal-motivo-estado')
+    await expect(modal).toContainText(b.titulo)
+    // Sin categoría no se puede confirmar
+    await modal.getByTestId('motivo-confirmar').click()
+    await expect(modal.getByTestId('motivo-error')).toHaveText('Elegí la categoría del motivo.')
+    await modal.getByTestId('motivo-cancelar').click()
+    await expect(modal).toHaveCount(0)
     await expect(page.locator(FILAS).getByTestId('estado-busqueda')).toHaveText('Abierta')
     expect(sql(`select estado from recruiting_oportunidades where id='${b.id}'`)[0]?.[0]).toBe('Abierta')
+    expect(sql(`select count(*) from recruiting_historial_estados_busqueda where oportunidad_id='${b.id}' and estado_nuevo='Cancelada'`)[0]?.[0]).toBe('0')
   })
 
   test('«Cancelar búsqueda»: confirma, pasa a Cancelada (la fila queda a la vista y sin el botón)', async ({ page, monitor }) => {
     const b = await crearBusqueda(`Cancelar Confirmado E2E ${SUFIJO}`)
     await abrir(page, `?busqueda=${encodeURIComponent(b.titulo)}`)
-    page.once('dialog', (d) => void d.accept())
     await page.locator(FILAS).getByTestId('cancelar-busqueda').click()
+    const modal = page.getByTestId('modal-motivo-estado')
+    await modal.getByTestId('motivo-categoria').selectOption('decision_cliente')
+    await modal.getByTestId('motivo-descripcion').fill('El cliente la dio de baja')
+    await modal.getByTestId('motivo-confirmar').click()
     await expect(page.locator(FILAS).getByTestId('estado-busqueda')).toHaveText('Cancelada')
     await expect(page.getByText('Búsqueda cancelada correctamente.')).toBeVisible()
     await expect(page.locator(FILAS).getByTestId('cancelar-busqueda')).toHaveCount(0)
     expect(sql(`select estado from recruiting_oportunidades where id='${b.id}'`)[0]?.[0]).toBe('Cancelada')
     const puts = monitor.mutacionesDe(new RegExp(`^PUT /api/v1/recruiting/oportunidades/${b.id}$`))
     expect(puts).toHaveLength(1)
-    expect(JSON.parse(puts[0]!.cuerpo ?? '{}')).toEqual({ estado: 'Cancelada' })
+    expect(JSON.parse(puts[0]!.cuerpo ?? '{}')).toEqual({
+      estado: 'Cancelada',
+      motivo_categoria: 'decision_cliente',
+      motivo_descripcion: 'El cliente la dio de baja',
+    })
+    // El cambio queda en el historial de estados con su motivo
+    const movimiento = sql(
+      `select estado_anterior, estado_nuevo, motivo_categoria, motivo_descripcion from recruiting_historial_estados_busqueda where oportunidad_id='${b.id}' and estado_nuevo='Cancelada'`,
+    )
+    expect(movimiento).toEqual([['Abierta', 'Cancelada', 'decision_cliente', 'El cliente la dio de baja']])
   })
 
   test('el botón de cancelar no aparece en una búsqueda Ganada ni en una ya Cancelada', async ({ page }) => {
     const ganada = await crearBusqueda(`Ganada Listado E2E ${SUFIJO}`)
-    await admin.put(`/recruiting/oportunidades/${ganada.id}`, { estado: 'Ganada' })
+    await ganarBusqueda(admin, ganada.id, 1)
     await abrir(page, `?estado=todos&busqueda=${encodeURIComponent(ganada.titulo)}`)
     await expect(page.locator(FILAS)).toHaveCount(1)
     await expect(page.locator(FILAS).getByTestId('cancelar-busqueda')).toHaveCount(0)

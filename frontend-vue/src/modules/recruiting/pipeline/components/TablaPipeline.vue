@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { ArrowRight, CheckCircle, Clock, FileText, Phone, RotateCcw, RotateCw, UserPlus, Users, UserX } from '@lucide/vue'
+import { ArrowRight, CheckCircle, Clock, FileText, Hourglass, Phone, RotateCcw, RotateCw, UserCheck, UserPlus, Users, UserX } from '@lucide/vue'
 import { computed } from 'vue'
 
 import { casoDeFila, estiloEtapa, normalizarEtapaNombre } from '../etapas'
 import { ultimaOferta } from '../composables/useOfertas'
 import { idCandidato } from '../movimientos'
 import { iniciales } from '../presentacion'
+import { fechaCorta } from '../composables/useOfertas'
 import type { CandidatoPipeline, Oferta } from '../types'
 
 /**
@@ -20,6 +21,8 @@ const props = defineProps<{
   ganada: boolean
   puedeMoverDescartar: boolean
   puedeAsignarCandidatos: boolean
+  /** Confirmar y corregir la incorporación real (no el grupo EXTERNOS). */
+  puedeConfirmarIncorporacion: boolean
   /** Ofertas registradas de la búsqueda; el grupo EXTERNOS no las ve ni las registra. */
   ofertas: Oferta[]
   puedeVerOfertas: boolean
@@ -34,6 +37,7 @@ const emit = defineEmits<{
   descartar: [candidato: CandidatoPipeline]
   reingresar: [candidato: CandidatoPipeline]
   ofertas: [candidato: CandidatoPipeline]
+  incorporacion: [candidato: CandidatoPipeline]
   verTodas: []
 }>()
 
@@ -213,12 +217,36 @@ const BOTON_DETALLES =
                 </button>
               </div>
 
-              <!-- Caso 2: Candidato en etapa terminal Ingreso (sin mutaciones, solo Ver Detalles) -->
+              <!-- Caso 2: Candidato en etapa terminal Ingreso. Llegar a Ingreso no es haber empezado: la incorporación
+                   real se confirma aparte, con su fecha. -->
               <div v-else-if="casoDeFila(cand) === 'ingreso'" class="inline-flex items-center gap-1.5 justify-end">
-                <span class="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-bold rounded-lg bg-emerald-100 text-emerald-800 border border-emerald-200">
+                <span
+                  v-if="cand.fecha_incorporacion"
+                  data-testid="incorporacion-badge"
+                  class="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-bold rounded-lg bg-emerald-100 text-emerald-800 border border-emerald-200"
+                >
                   <CheckCircle class="w-3.5 h-3.5" />
-                  <span>Ingreso Confirmado</span>
+                  <span>{{ 'Incorporado el ' + fechaCorta(cand.fecha_incorporacion) }}</span>
                 </span>
+                <span
+                  v-else
+                  data-testid="incorporacion-badge"
+                  class="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-bold rounded-lg bg-amber-100 text-amber-800 border border-amber-200"
+                >
+                  <Hourglass class="w-3.5 h-3.5" />
+                  <span>Ingreso: incorporación pendiente</span>
+                </span>
+                <button
+                  v-if="puedeConfirmarIncorporacion && !cand.es_anonimo"
+                  type="button"
+                  data-testid="incorporacion"
+                  :title="cand.fecha_incorporacion ? 'Ver la incorporación, corregir su fecha y ver el historial' : 'Confirmar la fecha real de incorporación'"
+                  :class="cand.fecha_incorporacion ? BOTON_DETALLES : 'inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg shadow-soft transition-colors cursor-pointer'"
+                  @click="emit('incorporacion', cand)"
+                >
+                  <UserCheck class="w-3.5 h-3.5" />
+                  <span>{{ cand.fecha_incorporacion ? 'Incorporación' : 'Confirmar incorporación' }}</span>
+                </button>
                 <button
                   v-if="puedeVerOfertas && estadoOferta(cand)"
                   type="button"

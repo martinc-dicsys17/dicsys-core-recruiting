@@ -10,7 +10,6 @@ import logging
 import os
 import unicodedata
 import uuid
-from datetime import timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import HTTPException, UploadFile
@@ -19,6 +18,7 @@ from sqlalchemy.orm import Session
 
 from backend.core.utils import utc_now
 from backend.modules.permisos.models import Grupo, usuario_grupo
+from backend.modules.recruiting.estados_busqueda_services import exigir_incorporacion_no_confirmada
 from backend.modules.recruiting.models import (
     Candidato,
     CandidatoDuplicado,
@@ -163,6 +163,7 @@ class PipelineService:
             "puede_ver_smart_matching": no_externo,
             "puede_cargar_cv_general": no_externo,
             "puede_cargar_cv_en_busqueda": not no_externo,
+            "puede_confirmar_incorporacion": no_externo,
         }
 
     # ---- alcance de candidatos --------------------------------------------------------------------------------------
@@ -425,6 +426,8 @@ class PipelineService:
                     "estado": g.estado,
                     # El grupo EXTERNOS no ve datos salariales
                     "pretension_salarial_bruta_ars": None if es_externo else g.pretension_salarial_bruta_ars,
+                    "fecha_incorporacion": None if es_externo else g.fecha_incorporacion,
+                    "ingreso_confirmado_at": None if es_externo else g.ingreso_confirmado_at,
                 }
             )
         return resultado
@@ -526,7 +529,9 @@ class PipelineService:
         - Un descartado solo reingresa a Entrevista RRHH, con el motivo de reingreso obligatorio.
         - De Entrevista RRHH a Entrevista Líder Dicsys la pretensión salarial bruta es obligatoria.
         - Cada cambio deja su fila en recruiting_historial_pipeline.
-        - Llegar a Ingreso cierra la búsqueda como Ganada en la misma transacción; una Ganada no admite más movimientos.
+        - Llegar a Ingreso no cierra la búsqueda: la persona todavía no empezó. La incorporación se confirma aparte y la
+          búsqueda se cierra como Ganada al confirmar la última vacante; una Ganada no admite más movimientos.
+        - Una persona con la incorporación confirmada no se descarta (409).
         - Un candidato en Blacklist no se mueve, descarta ni reingresa (409); su gestión queda como estaba.
         """
         OportunidadService.exigir_no_externo(
@@ -592,8 +597,6 @@ class PipelineService:
                 db, empresa_id, solicitud, candidato, None, etapa_nueva, estado_nuevo, feedback,
                 motivo if es_descarte and motivo else None, usuario,
             )
-            if not es_descarte and destino == "Ingreso":
-                OportunidadService.marcar_ganada(solicitud, usuario)
             db.commit()
             db.refresh(registro)
             return registro
@@ -643,6 +646,7 @@ class PipelineService:
 
         # Caso 2: descarte desde una etapa activa
         if es_descarte:
+            exigir_incorporacion_no_confirmada(registro, "descartar al candidato")
             if not motivo:
                 raise HTTPException(
                     status_code=400, detail="Debe seleccionar un motivo de descarte válido para la etapa actual."
@@ -721,8 +725,6 @@ class PipelineService:
         PipelineService._historial(
             db, empresa_id, solicitud, candidato, etapa_anterior, destino, nuevo_estado, feedback, None, usuario
         )
-        if destino == "Ingreso":
-            OportunidadService.marcar_ganada(solicitud, usuario)
         db.commit()
         db.refresh(registro)
         return registro
@@ -788,52 +790,6 @@ class PipelineService:
 
     # ---- archivos adjuntos de etapa --------------------------------------------------------------------------------------
 
-    # El modal «Mover etapa» sube el adjunto justo después del cambio de etapa, que ya cerró la búsqueda como Ganada
-    VENTANA_ADJUNTO_INGRESO = timedelta(minutes=10)
-
-    @staticmethod
-    def _validar_adjunto_ingreso(
-        db: Session,
-        empresa_id: uuid.UUID,
-        solicitud: Solicitud,
-        candidato: Candidato,
-        etapa_id: Optional[str],
-        usuario: Optional[str],
-    ) -> None:
-        """Búsqueda Ganada: el único adjunto admitido es el del movimiento a Ingreso que la cerró (de la etapa Ingreso,
-        del candidato que ingresó, del mismo usuario, dentro de la ventana y sin otro adjunto de Ingreso). Si no, 409."""
-        rechazo = HTTPException(status_code=409, detail=OportunidadService.MENSAJE_BUSQUEDA_GANADA)
-        if PipelineService.normalizar_nombre_etapa(etapa_id) != "Ingreso":
-            raise rechazo
-        movimiento = (
-            db.query(HistorialPipeline)
-            .filter(
-                HistorialPipeline.empresa_id == empresa_id,
-                HistorialPipeline.oportunidad_id == solicitud.id,
-                HistorialPipeline.candidato_id == candidato.id,
-            )
-            .order_by(HistorialPipeline.created_at.desc())
-            .first()
-        )
-        if (
-            not movimiento
-            or PipelineService.normalizar_nombre_etapa(movimiento.etapa_nueva) != "Ingreso"
-            or (movimiento.usuario or "") != (usuario or "")
-            or utc_now() - movimiento.created_at > PipelineService.VENTANA_ADJUNTO_INGRESO
-        ):
-            raise rechazo
-        previos = (
-            db.query(EtapaArchivo.etapa_id)
-            .filter(
-                EtapaArchivo.empresa_id == empresa_id,
-                EtapaArchivo.busqueda_id == solicitud.id,
-                EtapaArchivo.candidato_id == candidato.id,
-            )
-            .all()
-        )
-        if any(PipelineService.normalizar_nombre_etapa(e) == "Ingreso" for (e,) in previos):
-            raise rechazo
-
     @staticmethod
     async def guardar_archivo_etapa(
         db: Session,
@@ -857,9 +813,9 @@ class PipelineService:
         )
         solicitud = OportunidadService.get_by_id(db, empresa_id, oportunidad_id, current_user=current_user)
         candidato = CandidatoService.validar_operable(db, empresa_id, str(candidato_id), current_user=current_user)
-        # Antes de leer o subir nada: en una búsqueda Ganada solo se acepta el adjunto del movimiento a Ingreso
-        if OportunidadService.es_ganada(solicitud):
-            PipelineService._validar_adjunto_ingreso(db, empresa_id, solicitud, candidato, etapa_id, usuario)
+        # Antes de leer o subir nada: una búsqueda Ganada está cerrada (llegar a Ingreso ya no la cierra, así que el
+        # adjunto del movimiento a Ingreso se sube con la búsqueda todavía abierta)
+        OportunidadService.validar_no_ganada(solicitud)
 
         nombre_original = os.path.basename(archivo.filename.strip())
         _, ext = os.path.splitext(nombre_original.lower())
@@ -1063,6 +1019,17 @@ class PostulacionService:
             )
             if solicitud:
                 OportunidadService.validar_no_ganada(solicitud)
+                gestion = (
+                    db.query(GestionBusqueda)
+                    .filter(
+                        GestionBusqueda.empresa_id == empresa_id,
+                        GestionBusqueda.oportunidad_id == solicitud.id,
+                        GestionBusqueda.candidato_id == postulacion.candidato_id,
+                        GestionBusqueda.deleted_at.is_(None),
+                    )
+                    .first()
+                )
+                exigir_incorporacion_no_confirmada(gestion, "rechazar al candidato")
 
         ahora = utc_now()
         estado_anterior = postulacion.estado

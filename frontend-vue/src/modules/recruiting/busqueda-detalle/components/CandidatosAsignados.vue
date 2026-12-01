@@ -2,7 +2,7 @@
 import { Eye, FileUp, Mail, Phone, Plus, Users } from '@lucide/vue'
 import { computed, ref } from 'vue'
 
-import { claseEtapa, iniciales } from '../presentacion'
+import { claseEtapa, formatearFecha, iniciales } from '../presentacion'
 import type { CandidatoAsignado } from '../types'
 
 /** Tarjeta «Candidatos Asignados a la Búsqueda» (pipeline) con la carga de CV del grupo EXTERNOS. */
@@ -121,6 +121,9 @@ function alElegirArchivo(evento: Event): void {
               <span class="px-2.5 py-1 text-xs font-semibold rounded-lg border inline-flex items-center gap-1.5" :class="claseEtapa(etapaDe(c))">
                 {{ etapaDe(c) }}
               </span>
+              <p v-if="c.fecha_incorporacion" class="mt-1 text-[11px] font-semibold text-emerald-700" data-testid="asignado-incorporado">
+                Incorporado el {{ formatearFecha(c.fecha_incorporacion) }}
+              </p>
             </td>
             <td class="px-4 py-3.5 text-right whitespace-nowrap">
               <div class="inline-flex items-center justify-end gap-2">

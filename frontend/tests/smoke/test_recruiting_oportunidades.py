@@ -353,6 +353,23 @@ def test_la_edicion_envia_solo_lo_que_cambio(frontend_client, fake_api):
     }
 
 
+def test_el_cambio_de_estado_lleva_su_motivo_al_backend(frontend_client, fake_api):
+    _con_item(frontend_client, fake_api)
+    fake_api.respond("PUT", f"/recruiting/oportunidades/{ID_OP}", OPORTUNIDAD)
+
+    respuesta = frontend_client.put(
+        f"/recruiting/oportunidades/{ID_OP}",
+        json={"estado": "Suspendida", "motivo_categoria": "presupuesto", "motivo_descripcion": "  Se congeló  "},
+    )
+
+    assert respuesta.status_code == 200
+    assert _llamadas(fake_api, "PUT", f"/recruiting/oportunidades/{ID_OP}")[0]["data"] == {
+        "estado": "Suspendida",
+        "motivo_categoria": "presupuesto",
+        "motivo_descripcion": "Se congeló",
+    }
+
+
 def test_la_edicion_pasa_el_error_del_backend_con_su_codigo(frontend_client, fake_api):
     _con_item(frontend_client, fake_api)
     fake_api.respond("PUT", f"/recruiting/oportunidades/{ID_OP}", {"detail": "La búsqueda está Ganada"}, 409)
@@ -447,3 +464,59 @@ def test_postular_con_error_del_backend_lo_muestra(frontend_client, fake_api):
 
     assert respuesta.status_code == 400
     assert respuesta.get_json() == {"success": False, "error": "El candidato ya está asignado a esta búsqueda."}
+
+
+# --- Ficha del pipeline de un candidato: incorporación real (solo lectura) ----------------------------------------------
+
+
+def test_la_ficha_del_pipeline_muestra_la_incorporacion_confirmada_y_sus_correcciones(frontend_client, fake_api):
+    _con_item(frontend_client, fake_api)
+    base = f"/recruiting/oportunidades/{ID_OP}/candidatos/{ID_CAND}"
+    fake_api.respond("GET", f"/recruiting/oportunidades/{ID_OP}", OPORTUNIDAD)
+    fake_api.respond(
+        "GET", f"/recruiting/candidatos/{ID_CAND}", {"id": ID_CAND, "nombre": "Ana", "apellido": "Lopez", "estado": "Activo"}
+    )
+    fake_api.respond(
+        "GET",
+        f"/recruiting/candidatos/{ID_CAND}/pipelines",
+        [
+            {
+                "oportunidad_id": ID_OP,
+                "gestion_id": "g1",
+                "titulo": "Desarrollador Python",
+                "cliente": "Acme SA",
+                "etapa_actual": "Ingreso",
+                "estado": "Ingreso confirmado",
+                "fecha_incorporacion": "2026-12-12",
+                "ingreso_confirmado_at": "2026-12-10T15:00:00",
+            }
+        ],
+    )
+    fake_api.respond("GET", f"{base}/historial", [])
+    fake_api.respond("GET", f"{base}/archivos-etapa", [])
+    fake_api.respond(
+        "GET",
+        f"{base}/incorporacion",
+        {
+            "ingreso_confirmado_at": "2026-12-10T15:00:00",
+            "ingreso_confirmado_por": "Rita Recruiter",
+            "historial": [
+                {"fecha_anterior": None, "fecha_nueva": "2026-12-10", "usuario_nombre": "Rita Recruiter", "motivo": None},
+                {
+                    "fecha_anterior": "2026-12-10",
+                    "fecha_nueva": "2026-12-12",
+                    "usuario_nombre": "Olga Recruiter",
+                    "motivo": "Alta en la obra social",
+                },
+            ],
+        },
+    )
+
+    respuesta = frontend_client.get(f"{base}/detalle")
+
+    html = respuesta.get_data(as_text=True)
+    assert respuesta.status_code == 200
+    assert "Incorporación confirmada: 12/12/2026" in html
+    assert "confirmada por Rita Recruiter" in html
+    assert "Fecha corregida de 10/12/2026 a 12/12/2026 por Olga Recruiter" in html
+    assert "Alta en la obra social" in html

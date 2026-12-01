@@ -649,6 +649,12 @@ def _payload_de_oportunidad(body, solo_enviados=False):
     if "descripcion" in body or not solo_enviados:
         descripcion = body.get("descripcion")
         payload["descripcion"] = (descripcion.strip() or None) if isinstance(descripcion, str) else None
+    # El motivo de un cambio de estado (suspender, cancelar o cerrar anticipadamente) viaja con el estado; el backend lo valida
+    if solo_enviados:
+        for campo in ("motivo_categoria", "motivo_descripcion"):
+            texto = body.get(campo)
+            if isinstance(texto, str) and texto.strip():
+                payload[campo] = texto.strip()
     return payload
 
 
@@ -1067,6 +1073,16 @@ def candidato_pipeline_detalle(op_id, candidato_id):
         )
         p["historial"] = historial if status_hist == 200 and isinstance(historial, list) else []
         p["archivos_etapa"] = archivos if status_arch == 200 and isinstance(archivos, list) else []
+        # Incorporación real confirmada: quién la confirmó, cuándo y sus correcciones (solo lectura; se opera desde el Pipeline)
+        p["incorporacion"] = None
+        if p.get("fecha_incorporacion"):
+            incorporacion, status_inc = api_request(
+                "GET",
+                f"/recruiting/oportunidades/{p['oportunidad_id']}/candidatos/{candidato_id}/incorporacion",
+                token=token,
+            )
+            if status_inc == 200 and isinstance(incorporacion, dict):
+                p["incorporacion"] = incorporacion
 
     return render_template(
         "recruiting/candidato_pipeline_detalle.html",

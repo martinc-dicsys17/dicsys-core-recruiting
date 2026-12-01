@@ -1,4 +1,5 @@
 import { ErrorApi, irAlLoginSiSesionVencida } from '../../candidato-nuevo/api/candidatos.repository'
+import type { MotivoEstado } from '../motivos'
 import type { Busqueda, ExternoDisponible, PaginaBusquedas, PermisosBusquedas } from '../types'
 
 /** Acceso a datos del listado de Búsquedas: todo va al backend real por el proxy /api/v1 de Flask. */
@@ -46,11 +47,11 @@ export const busquedasRepository = {
   externosDisponibles: () =>
     pedir<ExternoDisponible[]>(`${API}/externos-disponibles`, {}, 'No se pudieron cargar los usuarios externos.'),
 
-  /** «Cancelar búsqueda» cambia el estado a Cancelada; no elimina nada. */
-  cancelar: (id: string) =>
+  /** «Cancelar búsqueda» cambia el estado a Cancelada con su motivo (queda en el historial); no elimina nada. */
+  cancelar: (id: string, motivo: MotivoEstado) =>
     pedir<Busqueda>(
       `${API}/oportunidades/${id}`,
-      { method: 'PUT', headers: JSON_HEADERS, body: JSON.stringify({ estado: 'Cancelada' }) },
+      { method: 'PUT', headers: JSON_HEADERS, body: JSON.stringify({ estado: 'Cancelada', ...motivo }) },
       'No se pudo cancelar la búsqueda.',
     ),
 

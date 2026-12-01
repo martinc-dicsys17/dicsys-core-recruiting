@@ -14,6 +14,7 @@ const SIN_PERMISOS: PermisosPipeline = {
   puede_ver_smart_matching: false,
   puede_cargar_cv_general: false,
   puede_cargar_cv_en_busqueda: false,
+  puede_confirmar_incorporacion: false,
 }
 
 /** Acciones del Pipeline que ve el usuario. Restrictivo mientras carga o si falla; el backend valida cada llamada. */

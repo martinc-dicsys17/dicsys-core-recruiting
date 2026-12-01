@@ -131,7 +131,7 @@ async function mover(
   const adjunto = extra.archivo ? ' con archivo adjunto' : ''
   await expect(toast(page)).toHaveText(
     destino === 'Ingreso'
-      ? `Se movió a ${completo(c)} a Ingreso${adjunto}. La búsqueda quedó Ganada y cerrada.`
+      ? `Se movió a ${completo(c)} a Ingreso${adjunto}. Falta confirmar su incorporación real.`
       : `Se movió a ${completo(c)} a la etapa '${destino}'${adjunto}.`,
   )
   await expect(modal).toHaveCount(0)
@@ -170,7 +170,9 @@ test.describe('A. alta de búsquedas desde la interfaz', () => {
       const reclutador = await page.locator('#reclutador').inputValue()
       await page.getByTestId('guardar').click()
       await expect(page.getByText('Oportunidad creada exitosamente.')).toBeVisible()
-      await expect(page).toHaveURL(/\/recruiting\/oportunidades/)
+      // La pantalla vuelve sola al listado a los 900 ms: se espera ese destino (la URL del formulario también coincidía con la
+      // expresión anterior y el goto siguiente se cruzaba con esa redirección)
+      await expect(page).toHaveURL(/\/v2\/recruiting\/oportunidades$/)
 
       // Persistencia
       const [creada] = await buscarBusqueda(titulo)
@@ -578,19 +580,33 @@ test.describe('I. proceso completo hasta Ingreso (Carla) en una búsqueda aparte
     expect(historial.map((h) => h.etapa_nueva)).toEqual(ETAPAS.slice(1, 8))
   })
 
-  test('Examen → Ingreso (con adjunto): Ingreso Confirmado, búsqueda Ganada y cerrada, sin más movimientos', async ({ page }) => {
+  test('Examen → Ingreso (con adjunto) → incorporación confirmada → cierre anticipado: búsqueda Ganada y cerrada, sin más movimientos', async ({ page }) => {
     await abrirPipeline(page, ids.b2)
-    const recarga = page.waitForEvent('load', { timeout: 15_000 })
     await mover(page, 'b2', C.carla, 'Ingreso', {
       opciones: ['Ingreso'],
       archivo: { name: `alta-${S}.pdf`, mimeType: 'application/pdf', buffer: crearPdf(['Alta E2E']) },
     })
-    await recarga
-    await expect(page.getByTestId('pipeline-titulo')).toBeVisible()
+    // Llegar a Ingreso no cierra la búsqueda (tiene dos vacantes): falta confirmar la incorporación real
+    await expect(page.getByTestId('estado-busqueda')).toHaveText('Abierta')
+    await expect(fila(page, C.carla).getByTestId('incorporacion-badge')).toHaveText('Ingreso: incorporación pendiente')
+    await fila(page, C.carla).getByTestId('incorporacion').click()
+    await page.getByTestId('modal-incorporacion').getByTestId('confirmar-incorporacion-guardar').click()
+    await expect(toast(page)).toContainText('Vacantes cubiertas: 1 de 2.')
+    await page.getByTestId('modal-incorporacion').getByText('Cerrar', { exact: true }).click()
+    await expect(page.getByTestId('estado-busqueda')).toHaveText('Abierta')
+
+    // Cierre anticipado desde la ficha, con su motivo (queda una vacante pendiente)
+    await page.goto(`/recruiting/oportunidades/${ids.b2}`)
+    await page.getByTestId('cerrar-anticipado').click()
+    const motivo = page.getByTestId('modal-motivo-estado')
+    await motivo.getByTestId('motivo-categoria').selectOption('decision_cliente')
+    await motivo.getByTestId('motivo-confirmar').click()
+    await expect(page.getByTestId('aviso-busqueda-ganada')).toContainText('Cerrada anticipadamente')
+    await abrirPipeline(page, ids.b2)
     await expect(page.getByTestId('aviso-busqueda-ganada')).toBeVisible()
     await expect(page.getByTestId('estado-busqueda')).toHaveText('Ganada')
     await expect(fila(page, C.carla).getByTestId('etapa-actual')).toHaveText('Ingreso')
-    await expect(fila(page, C.carla)).toContainText('Ingreso Confirmado')
+    await expect(fila(page, C.carla)).toContainText('Incorporado el')
     await expect(fila(page, C.carla).getByTestId('mover-etapa')).toHaveCount(0)
     const moverDora = fila(page, C.dora).getByTestId('mover-etapa')
     await expect(moverDora).toBeDisabled()

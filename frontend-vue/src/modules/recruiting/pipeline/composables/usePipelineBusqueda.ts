@@ -3,7 +3,7 @@ import { computed, type Ref } from 'vue'
 
 import { pipelineRepository as repo } from '../api/pipeline.repository'
 import { aplicarCambio } from '../movimientos'
-import type { AlcanceCandidatos, BusquedaPipeline, CambioEtapa, CandidatoPipeline } from '../types'
+import type { AlcanceCandidatos, CambioEtapa, CandidatoPipeline } from '../types'
 
 export const claveBusqueda = (id: string) => ['recruiting', 'pipeline', 'busqueda', id] as const
 
@@ -39,7 +39,7 @@ export interface VariablesCambio {
 
 /**
  * Mover de etapa, descartar y reingresar. Como la pantalla anterior, la fila se actualiza en su lugar con lo que se
- * guardó (sin volver a pedir la lista); Ingreso cierra la búsqueda como Ganada.
+ * guardó (sin volver a pedir la lista). Llegar a Ingreso no cierra la búsqueda: la incorporación se confirma aparte.
  */
 export function useCambiarEtapa(id: Ref<string>, alcance: Ref<AlcanceCandidatos>) {
   const cliente = useQueryClient()
@@ -52,7 +52,5 @@ export function useCambiarEtapa(id: Ref<string>, alcance: Ref<AlcanceCandidatos>
       )
     },
   })
-  const marcarGanada = () =>
-    cliente.setQueryData<BusquedaPipeline>(claveBusqueda(id.value), (op) => (op ? { ...op, estado: 'Ganada' } : op))
-  return { cambiar, marcarGanada }
+  return { cambiar }
 }

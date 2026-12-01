@@ -48,10 +48,25 @@ export function useBusquedaDetalle(id: Ref<string>, editando: Ref<boolean>) {
   const ganada = computed(() => String(oportunidad.data.value?.estado ?? '').trim().toLowerCase() === 'ganada')
   // Editar: con el permiso del backend (el grupo EXTERNOS no lo tiene) y una búsqueda que no esté Ganada.
   const puedeEditar = computed(() => permisosListos.value && permisos.value.puede_editar_busquedas && !ganada.value)
+  // Cierre anticipado: con permiso de edición, al menos una incorporación confirmada y vacantes todavía pendientes.
+  const puedeCerrarAnticipado = computed(
+    () =>
+      puedeEditar.value &&
+      (oportunidad.data.value?.vacantes_cubiertas ?? 0) >= 1 &&
+      (oportunidad.data.value?.vacantes_pendientes ?? 0) > 0,
+  )
   const veSmartMatching = computed(() => permisos.value.puede_ver_smart_matching && !ganada.value)
   const puedeAsignarReclutador = computed(() => permisos.value.puede_asignar_reclutador && !ganada.value)
   const puedeAdministrarExternos = computed(() => permisos.value.puede_administrar_externos && !ganada.value)
   const puedeCargarCv = computed(() => permisos.value.es_externo && !ganada.value)
+
+  // Historial de estados: lo ve quien opera la búsqueda (el grupo EXTERNOS solo la consulta: el backend responde 403).
+  const historial = useQuery({
+    queryKey: clave('historial-estados'),
+    queryFn: () => repo.historialEstados(id.value),
+    enabled: computed(() => hayBusqueda.value && permisosListos.value && !permisos.value.es_externo),
+    retry: false,
+  })
 
   const asignados = useQuery({
     queryKey: clave('candidatos'),
@@ -117,10 +132,12 @@ export function useBusquedaDetalle(id: Ref<string>, editando: Ref<boolean>) {
     permisosListos,
     ganada,
     puedeEditar,
+    puedeCerrarAnticipado,
     veSmartMatching,
     puedeAsignarReclutador,
     puedeAdministrarExternos,
     puedeCargarCv,
+    historial,
     asignados,
     sugeridos,
     matchMinimo,

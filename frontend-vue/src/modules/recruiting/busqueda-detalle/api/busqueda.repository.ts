@@ -1,9 +1,11 @@
 import { ErrorApi, irAlLoginSiSesionVencida } from '../../candidato-nuevo/api/candidatos.repository'
+import type { MotivoEstado } from '../../busquedas/motivos'
 import type {
   CambiosBusqueda,
   CandidatoAsignado,
   CandidatoSugerido,
   ExternoDisponible,
+  MovimientoEstado,
   Oportunidad,
   PermisosBusquedas,
 } from '../types'
@@ -132,6 +134,19 @@ export const busquedaRepository = {
   /** Edición parcial: solo viaja lo que se manda (la ficha edita Área, Descripción y Skills deseadas). */
   actualizar: (id: string, cambios: CambiosBusqueda) =>
     enviarJson<Oportunidad>('PUT', `/oportunidades/${id}`, cambios, 'Ocurrió un error al actualizar la búsqueda.'),
+
+  /** Cambios de estado de la búsqueda (quién, cuándo y por qué), del más antiguo al más reciente. */
+  historialEstados: (id: string) =>
+    obtener<MovimientoEstado[]>(`/oportunidades/${id}/historial-estados`, 'No se pudo cargar el historial de la búsqueda.'),
+
+  /** Cierre anticipado: pasa a Ganada con vacantes pendientes, con su motivo. */
+  cerrarAnticipadamente: (id: string, motivo: MotivoEstado) =>
+    enviarJson<Oportunidad>(
+      'PUT',
+      `/oportunidades/${id}`,
+      { estado: 'Ganada', ...motivo },
+      'No se pudo cerrar la búsqueda.',
+    ),
 
   asignarReclutador: (id: string, nombre: string) =>
     enviarJson<Oportunidad>(

@@ -3,6 +3,7 @@ import { computed, type Ref } from 'vue'
 
 import { busquedasRepository as repo } from '../api/busquedas.repository'
 import { parametrosApi } from '../filtros'
+import type { MotivoEstado } from '../motivos'
 import type { Busqueda, ExternoDisponible, FiltrosBusquedas, PaginaBusquedas } from '../types'
 
 export const CLAVE_LISTADO = ['recruiting', 'busquedas', 'listado'] as const
@@ -46,7 +47,8 @@ function useActualizarFila<V>(accion: (variables: V) => Promise<Busqueda>) {
   })
 }
 
-export const useCancelarBusqueda = () => useActualizarFila((id: string) => repo.cancelar(id))
+export const useCancelarBusqueda = () =>
+  useActualizarFila((v: { id: string; motivo: MotivoEstado }) => repo.cancelar(v.id, v.motivo))
 export const useAsignarExterno = () =>
   useActualizarFila((v: { id: string; externoId: string }) => repo.asignarExterno(v.id, v.externoId))
 export const useQuitarExterno = () => useActualizarFila((id: string) => repo.quitarExterno(id))

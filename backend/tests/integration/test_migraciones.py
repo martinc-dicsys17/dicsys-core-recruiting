@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 import backend.models_registry
 from backend.database import Base, engine
 from backend.modules.oidc.models import ClienteOIDC
+from backend.modules.recruiting.models import Candidato, GestionBusqueda, Solicitud
 from backend.modules.usuarios import secretos
 from backend.tests.factories import CoreDataFactory
 
@@ -107,6 +108,8 @@ NACIDAS_CON_ALEMBIC = {
     "recruiting_transiciones_estado",
     "recruiting_motivos_blacklist",  # 0007
     "recruiting_ofertas",  # 0011
+    "recruiting_historial_estados_busqueda",  # 0012
+    "recruiting_historial_incorporaciones",  # 0012
 }
 
 
@@ -292,3 +295,67 @@ def test_la_adopcion_se_corta_si_faltan_migraciones_ad_hoc(base_nueva):
         _alembic(base_nueva, "upgrade", "head")
     base_nueva.rollback()
     assert inspect(base_nueva).has_table("core_schema_migrations")
+
+
+def test_la_0012_agrega_historiales_e_incorporacion_sin_tocar_los_datos_existentes(base_nueva):
+    """Una instalación que ya tenía búsquedas y postulaciones actualiza desde su revisión anterior (0011) sin perder ni
+    cambiar nada, y las postulaciones quedan sin incorporación confirmada (no se inventan fechas)."""
+    _alembic(base_nueva, "upgrade", "head")
+    with Session(bind=base_nueva) as sesion:
+        empresa = CoreDataFactory(sesion).empresa()
+        busqueda = Solicitud(empresa_id=empresa.id, cliente="ACME", titulo="Dev", estado="Ganada", vacantes=2)
+        candidato = Candidato(empresa_id=empresa.id, nombre="Ana", apellido="Perez", email="ana@example.com")
+        sesion.add_all([busqueda, candidato])
+        sesion.flush()
+        sesion.add(
+            GestionBusqueda(
+                empresa_id=empresa.id,
+                oportunidad_id=busqueda.id,
+                candidato_id=candidato.id,
+                etapa_actual="Ingreso",
+                estado="Ingreso confirmado",
+            )
+        )
+        sesion.commit()
+        busqueda_id = busqueda.id
+
+    _alembic(base_nueva, "downgrade", "0011")  # como estaba una instalación antes de esta revisión
+    columnas = {c["name"] for c in inspect(base_nueva).get_columns("recruiting_gestionBusqueda")}
+    assert "fecha_incorporacion" not in columnas
+    assert not {"recruiting_historial_estados_busqueda", "recruiting_historial_incorporaciones"} & set(
+        inspect(base_nueva).get_table_names()
+    )
+
+    _alembic(base_nueva, "upgrade", "head")
+    _alembic(base_nueva, "check")
+
+    assert {"recruiting_historial_estados_busqueda", "recruiting_historial_incorporaciones"} <= set(
+        inspect(base_nueva).get_table_names()
+    )
+    fila = base_nueva.execute(
+        text(
+            "SELECT g.etapa_actual, g.estado, g.fecha_incorporacion, g.ingreso_confirmado_at, g.ingreso_confirmado_por_id, "
+            "g.fecha_incorporacion_actualizada_at, g.fecha_incorporacion_actualizada_por_id, o.vacantes "
+            'FROM "recruiting_gestionBusqueda" g JOIN recruiting_oportunidades o ON o.id = g.oportunidad_id '
+            "WHERE o.id = :id"
+        ),
+        {"id": busqueda_id},
+    ).one()
+    assert tuple(fila)[:2] == ("Ingreso", "Ingreso confirmado")
+    assert tuple(fila)[2:7] == (None,) * 5 and fila[7] == 2
+    assert base_nueva.execute(text("SELECT count(*) FROM recruiting_historial_estados_busqueda")).scalar() == 0
+
+
+def test_la_0012_se_revierte_y_vuelve_a_aplicar(base_nueva):
+    _alembic(base_nueva, "upgrade", "head")
+    _alembic(base_nueva, "downgrade", "0011")
+    _alembic(base_nueva, "upgrade", "head")
+    _alembic(base_nueva, "check")
+    columnas = {c["name"] for c in inspect(base_nueva).get_columns("recruiting_gestionBusqueda")}
+    assert {
+        "fecha_incorporacion",
+        "ingreso_confirmado_at",
+        "ingreso_confirmado_por_id",
+        "fecha_incorporacion_actualizada_at",
+        "fecha_incorporacion_actualizada_por_id",
+    } <= columnas

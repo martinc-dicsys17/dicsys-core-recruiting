@@ -376,7 +376,13 @@ def test_edicion_parcial_solo_cambia_lo_enviado(client, admin, empresa, busqueda
     respuesta = client.put(
         f"{URL}/{guardada.id}",
         headers=auth_headers(admin, empresa),
-        json={"rango": "2000", "estado": "Suspendida", "skills": ["Go"], "descripcion": "  Texto  "},
+        json={
+            "rango": "2000",
+            "estado": "Suspendida",
+            "motivo_categoria": "presupuesto",
+            "skills": ["Go"],
+            "descripcion": "  Texto  ",
+        },
     )
     assert respuesta.status_code == 200
     cuerpo = respuesta.json()
@@ -556,7 +562,9 @@ def test_reclutador_y_admin_siguen_editando_descripcion_y_skills(client, recluta
 def test_cancelar_cambia_el_estado_y_no_elimina(client, reclutador, empresa, busqueda, db_session):
     guardada = busqueda(empresa)
     respuesta = client.put(
-        f"{URL}/{guardada.id}", headers=auth_headers(reclutador, empresa), json={"estado": "Cancelada"}
+        f"{URL}/{guardada.id}",
+        headers=auth_headers(reclutador, empresa),
+        json={"estado": "Cancelada", "motivo_categoria": "decision_cliente"},
     )
     assert respuesta.status_code == 200 and respuesta.json()["estado"] == "Cancelada"
     db_session.refresh(guardada)

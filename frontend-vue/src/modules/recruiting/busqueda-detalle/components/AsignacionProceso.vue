@@ -269,7 +269,7 @@ const qActivos = computed(() => props.datos.q_activos ?? 0)
       </fieldset>
       <div>
         <label for="estado-editar" :class="ETIQUETA">Estado de la Búsqueda</label>
-        <!-- Se guarda al confirmar la edición. Ganada no se elige acá: la cierra el pase de un candidato a Ingreso -->
+        <!-- Se guarda al confirmar la edición. Ganada no se elige acá: se cierra sola al cubrir todas las vacantes o con «Cerrar anticipadamente» -->
         <select
           id="estado-editar"
           v-model="form.estado"

@@ -1,13 +1,16 @@
 <script setup lang="ts">
-import { AlertCircle, ArrowLeft, Check, CheckCircle, Edit3, Loader2, Lock, X } from '@lucide/vue'
+import { AlertCircle, ArrowLeft, Check, CheckCircle, Edit3, Flag, Loader2, Lock, X } from '@lucide/vue'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 
 import { guardarAviso } from '../busquedas/aviso'
+import ModalMotivoEstado from '../busquedas/components/ModalMotivoEstado.vue'
+import { pideMotivo, type MotivoEstado } from '../busquedas/motivos'
 import AsignacionProceso from './components/AsignacionProceso.vue'
 import CandidatosAsignados from './components/CandidatosAsignados.vue'
 import CandidatosSugeridos from './components/CandidatosSugeridos.vue'
 import DatosGenerales from './components/DatosGenerales.vue'
+import HistorialEstados from './components/HistorialEstados.vue'
 import ModalSmartMatching from './components/ModalSmartMatching.vue'
 import { useAccionesBusqueda } from './composables/useAccionesBusqueda'
 import { useBusquedaDetalle } from './composables/useBusquedaDetalle'
@@ -94,23 +97,45 @@ function cancelarEdicion(): void {
   if (datos.value) form.value = formularioDesde(datos.value)
   editando.value = false
 }
-async function guardarCambios(): Promise<void> {
+// Suspender o cancelar pide el motivo en un modal antes de guardar; el resto de los cambios de estado (reabrir...) no.
+const pidiendoMotivo = ref(false)
+
+async function guardarCambios(motivo?: MotivoEstado): Promise<void> {
   if (!form.value) return
+  const estadoActual = datos.value?.estado || 'Abierta'
+  const cambiaEstado = form.value.estado !== estadoActual
+  if (cambiaEstado && pideMotivo(form.value.estado) && !motivo) {
+    pidiendoMotivo.value = true
+    return
+  }
   guardando.value = true
   try {
-    const estadoActual = datos.value?.estado || 'Abierta'
     await acciones.guardar.mutateAsync({
       skills_deseadas: form.value.skills_deseadas,
       descripcion: form.value.descripcion.trim() || null,
       area: form.value.area.trim(),
-      // el estado viaja solo si cambió (Suspendida, Cancelada, reactivar...)
-      ...(form.value.estado !== estadoActual && { estado: form.value.estado }),
+      // el estado viaja solo si cambió (Suspendida, Cancelada, reactivar...), con su motivo si lo pide
+      ...(cambiaEstado && { estado: form.value.estado }),
+      ...(cambiaEstado && motivo && motivo),
     })
     editando.value = false
   } catch {
     // el aviso de error ya lo mostró la mutación
   } finally {
     guardando.value = false
+    pidiendoMotivo.value = false
+  }
+}
+
+// ---- Cierre anticipado (Ganada con vacantes pendientes): pide confirmación y motivo ----
+const cerrandoAnticipado = ref(false)
+async function confirmarCierreAnticipado(motivo: MotivoEstado): Promise<void> {
+  try {
+    await acciones.cerrarAnticipado.mutateAsync(motivo)
+  } catch {
+    // el aviso de error ya lo mostró la mutación
+  } finally {
+    cerrandoAnticipado.value = false
   }
 }
 
@@ -198,6 +223,17 @@ const listo = computed(() => d.oportunidad.isSuccess.value && d.permisosListos.v
               <Edit3 class="w-4 h-4 text-white" />
               <span>Editar</span>
             </button>
+            <button
+              v-if="d.puedeCerrarAnticipado.value"
+              type="button"
+              title="Cerrar la búsqueda antes de cubrir todas sus vacantes"
+              data-testid="cerrar-anticipado"
+              class="inline-flex items-center gap-2 bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 font-semibold px-4 py-2.5 rounded-xl shadow-soft transition-colors cursor-pointer text-sm"
+              @click="cerrandoAnticipado = true"
+            >
+              <Flag class="w-4 h-4" />
+              <span>Cerrar anticipadamente</span>
+            </button>
             <a
               :href="atras"
               title="Volver a Búsquedas"
@@ -224,7 +260,7 @@ const listo = computed(() => d.oportunidad.isSuccess.value && d.permisosListos.v
               :disabled="guardando"
               data-testid="guardar-cambios"
               class="inline-flex items-center gap-2 bg-primary-600 hover:bg-primary-700 text-white font-semibold px-5 py-2.5 rounded-xl shadow-soft transition-colors cursor-pointer text-sm disabled:opacity-50"
-              @click="guardarCambios"
+              @click="guardarCambios()"
             >
               <Check v-if="!guardando" class="w-4 h-4 text-white" />
               <span v-else class="animate-spin inline-block w-4 h-4 border-2 border-white border-t-transparent rounded-full"></span>
@@ -234,7 +270,7 @@ const listo = computed(() => d.oportunidad.isSuccess.value && d.permisosListos.v
         </div>
       </div>
 
-      <!-- Búsqueda Ganada: cerrada al confirmar el Ingreso de un candidato (solo consulta) -->
+      <!-- Búsqueda Ganada: cerrada al cubrir todas sus vacantes o anticipadamente (solo consulta) -->
       <div
         v-if="d.ganada.value"
         data-testid="aviso-busqueda-ganada"
@@ -243,9 +279,14 @@ const listo = computed(() => d.oportunidad.isSuccess.value && d.permisosListos.v
         <Lock class="w-5 h-5 flex-shrink-0 mt-0.5" />
         <div>
           <p class="font-bold">Búsqueda Ganada y cerrada</p>
-          <p class="text-xs mt-0.5">
-            Un candidato llegó a la etapa Ingreso. La búsqueda queda solo para consulta: no se pueden agregar candidatos,
-            moverlos de etapa ni modificar el proceso de selección.
+          <p v-if="datos.cierre === 'anticipado'" class="text-xs mt-0.5" data-testid="cierre-anticipado">
+            Cerrada anticipadamente con vacantes pendientes: se cubrieron {{ datos.vacantes_cubiertas }} de
+            {{ datos.vacantes }}. La búsqueda queda solo para consulta: no se pueden agregar candidatos, moverlos de etapa
+            ni modificar el proceso de selección.
+          </p>
+          <p v-else class="text-xs mt-0.5" data-testid="cierre-vacantes-cubiertas">
+            Se cubrieron todas las vacantes ({{ datos.vacantes_cubiertas }} de {{ datos.vacantes }}). La búsqueda queda
+            solo para consulta: no se pueden agregar candidatos, moverlos de etapa ni modificar el proceso de selección.
           </p>
         </div>
       </div>
@@ -290,6 +331,13 @@ const listo = computed(() => d.oportunidad.isSuccess.value && d.permisosListos.v
           @cargar-cv="acciones.cargarCv.mutate($event)"
         />
 
+        <HistorialEstados
+          v-if="!d.permisos.value.es_externo"
+          :movimientos="d.historial.data.value ?? []"
+          :cargando="d.historial.isPending.value"
+          :error="d.historial.isError.value"
+        />
+
         <CandidatosSugeridos
           v-if="d.veSmartMatching.value"
           :datos="datos"
@@ -301,6 +349,30 @@ const listo = computed(() => d.oportunidad.isSuccess.value && d.permisosListos.v
           @desglose="verDesglose"
         />
       </div>
+
+      <ModalMotivoEstado
+        v-if="pidiendoMotivo && form"
+        :titulo="form.estado === 'Cancelada' ? 'Cancelar la búsqueda' : 'Suspender la búsqueda'"
+        :aviso="
+          form.estado === 'Cancelada'
+            ? 'Pasará al estado Cancelada; no se eliminan sus candidatos, historial ni asignaciones. El motivo queda en el historial.'
+            : 'Pasará al estado Suspendida. Podés reabrirla más adelante; el motivo queda en el historial.'
+        "
+        :confirmar="form.estado === 'Cancelada' ? 'Cancelar búsqueda' : 'Suspender búsqueda'"
+        :tono="form.estado === 'Cancelada' ? 'peligro' : 'neutro'"
+        :guardando="guardando"
+        @cerrar="pidiendoMotivo = false"
+        @confirmar="guardarCambios($event)"
+      />
+      <ModalMotivoEstado
+        v-if="cerrandoAnticipado"
+        titulo="Cerrar la búsqueda anticipadamente"
+        :aviso="`Se cubrieron ${datos.vacantes_cubiertas} de ${datos.vacantes} vacantes. La búsqueda pasará a Ganada con ${datos.vacantes_pendientes} vacante(s) pendiente(s) y quedará cerrada, solo para consulta. Indicá el motivo.`"
+        confirmar="Cerrar búsqueda"
+        :guardando="acciones.cerrarAnticipado.isPending.value"
+        @cerrar="cerrandoAnticipado = false"
+        @confirmar="confirmarCierreAnticipado"
+      />
 
       <ModalSmartMatching
         v-if="d.veSmartMatching.value && desglose"

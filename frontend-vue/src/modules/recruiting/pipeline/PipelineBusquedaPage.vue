@@ -8,10 +8,12 @@ import CabeceraBusqueda from './components/CabeceraBusqueda.vue'
 import EtapasProceso from './components/EtapasProceso.vue'
 import FiltrosPipeline from './components/FiltrosPipeline.vue'
 import ModalDescartar from './components/ModalDescartar.vue'
+import ModalIncorporacion from './components/ModalIncorporacion.vue'
 import ModalMoverEtapa from './components/ModalMoverEtapa.vue'
 import ModalOfertas from './components/ModalOfertas.vue'
 import ModalReingresar from './components/ModalReingresar.vue'
 import TablaPipeline from './components/TablaPipeline.vue'
+import { useIncorporacion } from './composables/useIncorporacion'
 import { ofertasDe, useOfertas } from './composables/useOfertas'
 import { usePermisosPipeline } from './composables/usePermisosPipeline'
 import { useCambiarEtapa, usePipelineBusqueda, type VariablesCambio } from './composables/usePipelineBusqueda'
@@ -31,7 +33,7 @@ const alcance = computed(() => alcanceDesdeQuery(ruta.query))
 
 const { permisos, listos: permisosListos } = usePermisosPipeline()
 const { busqueda, candidatos } = usePipelineBusqueda(id, alcance)
-const { cambiar, marcarGanada } = useCambiarEtapa(id, alcance)
+const { cambiar } = useCambiarEtapa(id, alcance)
 
 const op = computed(() => busqueda.data.value)
 // Ofertas: las ve y registra quien puede operar el Pipeline (no el grupo EXTERNOS); el backend lo valida igual.
@@ -47,6 +49,7 @@ const listo = computed(() => !!op.value && permisosListos.value && !candidatos.i
 const ganada = computed(() => String(op.value?.estado ?? '').trim().toLowerCase() === 'ganada')
 const puedeMoverDescartar = computed(() => permisos.value.puede_mover_descartar && !ganada.value)
 const puedeAsignarCandidatos = computed(() => permisos.value.puede_asignar_candidatos && !ganada.value)
+const puedeConfirmarIncorporacion = computed(() => permisos.value.puede_confirmar_incorporacion)
 
 watch(
   () => op.value?.titulo,
@@ -95,10 +98,8 @@ function notificar(mensaje: string, tipo: TipoToast = 'success'): void {
 }
 onBeforeUnmount(() => clearTimeout(temporizador))
 
-const recargar = (demora: number) => setTimeout(() => window.location.reload(), demora)
-
 // ---- Modales ----
-type Modal = 'mover' | 'descartar' | 'reingresar' | 'ofertas'
+type Modal = 'mover' | 'descartar' | 'reingresar' | 'ofertas' | 'incorporacion'
 const modal = ref<Modal | null>(null)
 const seleccionado = ref<CandidatoPipeline | null>(null)
 const guardando = ref(false)
@@ -146,16 +147,12 @@ function confirmarAvance(datos: DatosAvance): void {
     },
     (ok, mensaje) => {
       if (ok && ingreso) {
-        // El backend cerró la búsqueda como Ganada: se recarga para mostrarla bloqueada (solo consulta).
-        marcarGanada()
-        notificar(`Se movió a ${nombre} a Ingreso${conAdjunto}. La búsqueda quedó Ganada y cerrada.`)
-        recargar(1500)
+        // Llegar a Ingreso no cierra la búsqueda ni cubre una vacante: falta confirmar la incorporación real.
+        notificar(`Se movió a ${nombre} a Ingreso${conAdjunto}. Falta confirmar su incorporación real.`)
       } else if (ok) {
         notificar(`Se movió a ${nombre} a la etapa '${datos.nuevaEtapa}'${conAdjunto}.`)
       } else {
         notificar(mensaje, 'warning')
-        // Si el Ingreso se registró pero falló el adjunto, la búsqueda ya quedó Ganada: se recarga para reflejarlo.
-        if (ingreso) recargar(2500)
       }
     },
     'Error de red al actualizar etapa',
@@ -220,6 +217,53 @@ const confirmarRespuesta = (ofertaId: string, estado: 'Aceptada' | 'Rechazada', 
     `La oferta quedó ${estado.toLowerCase()}.`,
   )
 
+// ---- Incorporación real: confirmar y corregir (el modal sigue abierto para ver el resultado y el historial) ----
+const candidatoIncorporacion = computed(() =>
+  modal.value === 'incorporacion' && seleccionado.value ? idCandidato(seleccionado.value) : null,
+)
+const {
+  incorporacion,
+  confirmar: confirmarIncorporacionApi,
+  corregir: corregirIncorporacionApi,
+} = useIncorporacion(id, candidatoIncorporacion)
+const errorIncorporacion = computed(() =>
+  incorporacion.isError.value ? incorporacion.error.value?.message || 'No se pudo consultar la incorporación.' : '',
+)
+
+async function guardarIncorporacion(accion: () => Promise<{ busqueda_cerrada_por_esta_operacion: boolean; vacantes_cubiertas: number; vacantes: number }>, exito: string): Promise<void> {
+  guardando.value = true
+  try {
+    const r = await accion()
+    notificar(
+      r.busqueda_cerrada_por_esta_operacion
+        ? `${exito} Se cubrieron todas las vacantes (${r.vacantes_cubiertas} de ${r.vacantes}): la búsqueda quedó Ganada y cerrada.`
+        : `${exito} Vacantes cubiertas: ${r.vacantes_cubiertas} de ${r.vacantes}.`,
+    )
+  } catch (error) {
+    notificar((error as Error).message || 'No se pudo guardar la incorporación.', 'warning')
+  } finally {
+    guardando.value = false
+  }
+}
+
+function confirmarIncorporacion(fecha: string, motivo: string | null): void {
+  const candidato = seleccionado.value
+  if (!candidato) return
+  void guardarIncorporacion(
+    () => confirmarIncorporacionApi.mutateAsync({ candidatoId: idCandidato(candidato), fecha, motivo }),
+    `Se confirmó la incorporación de ${candidato.nombre}.`,
+  )
+}
+
+function corregirIncorporacion(fecha: string, motivo: string): void {
+  const candidato = seleccionado.value
+  if (!candidato) return
+  void guardarIncorporacion(
+    () => corregirIncorporacionApi.mutateAsync({ candidatoId: idCandidato(candidato), fecha, motivo }),
+    `Se corrigió la fecha de incorporación de ${candidato.nombre}.`,
+  )
+}
+
 const cerrarModal = () => (modal.value = null)
 </script>
 
@@ -281,6 +325,7 @@ const cerrarModal = () => (modal.value = null)
         :ganada="ganada"
         :puede-mover-descartar="puedeMoverDescartar"
         :puede-asignar-candidatos="puedeAsignarCandidatos"
+        :puede-confirmar-incorporacion="puedeConfirmarIncorporacion"
         :ofertas="ofertas"
         :puede-ver-ofertas="puedeVerOfertas"
         :volver-candidato="volverCandidato"
@@ -289,6 +334,7 @@ const cerrarModal = () => (modal.value = null)
         @descartar="abrir('descartar', $event)"
         @reingresar="abrir('reingresar', $event)"
         @ofertas="abrir('ofertas', $event)"
+        @incorporacion="abrir('incorporacion', $event)"
         @ver-todas="etapaFiltro = 'Todas'"
       />
     </template>
@@ -317,6 +363,19 @@ const cerrarModal = () => (modal.value = null)
       @cerrar="cerrarModal"
       @registrar="confirmarOferta"
       @responder="confirmarRespuesta"
+    />
+    <ModalIncorporacion
+      v-if="modal === 'incorporacion' && seleccionado && op"
+      :candidato="seleccionado"
+      :busqueda="`${op.titulo || ''}${op.cliente ? ' · ' + op.cliente : ''}`"
+      :incorporacion="incorporacion.data.value"
+      :cargando="incorporacion.isPending.value"
+      :error="errorIncorporacion"
+      :guardando="guardando"
+      :puede-operar="puedeConfirmarIncorporacion"
+      @cerrar="cerrarModal"
+      @confirmar="confirmarIncorporacion"
+      @corregir="corregirIncorporacion"
     />
     <ModalReingresar
       v-if="modal === 'reingresar' && seleccionado"

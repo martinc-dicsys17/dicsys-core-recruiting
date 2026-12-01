@@ -8,6 +8,7 @@ import type {
   CambioEtapa,
   CandidatoColumna,
   CandidatoPipeline,
+  Incorporacion,
   MotivoDescarte,
   Oferta,
   PaginaBusquedas,
@@ -153,6 +154,31 @@ export const pipelineRepository = {
       `/ofertas/${ofertaId}/respuesta`,
       { estado, fecha_respuesta: fechaRespuesta },
       'No se pudo registrar la respuesta.',
+    ),
+
+  /** Incorporación real de la postulación: estado de la confirmación, historial de correcciones y vacantes. */
+  incorporacion: (busquedaId: string, candidatoId: string) =>
+    obtener<Incorporacion>(
+      `/oportunidades/${busquedaId}/candidatos/${candidatoId}/incorporacion`,
+      'No se pudo consultar la incorporación.',
+    ),
+
+  /** Confirma que el candidato empezó a trabajar, con la fecha real (la primera vez). */
+  confirmarIncorporacion: (busquedaId: string, candidatoId: string, fecha: string, motivo: string | null) =>
+    enviarJson<Incorporacion>(
+      'POST',
+      `/oportunidades/${busquedaId}/candidatos/${candidatoId}/incorporacion`,
+      { fecha_incorporacion: fecha, ...(motivo ? { motivo } : {}) },
+      'No se pudo confirmar la incorporación.',
+    ),
+
+  /** Corrige la fecha de una incorporación ya confirmada (motivo obligatorio). */
+  corregirIncorporacion: (busquedaId: string, candidatoId: string, fecha: string, motivo: string) =>
+    enviarJson<Incorporacion>(
+      'PUT',
+      `/oportunidades/${busquedaId}/candidatos/${candidatoId}/incorporacion`,
+      { fecha_incorporacion: fecha, motivo },
+      'No se pudo corregir la fecha de incorporación.',
     ),
 
   /** Mueve de etapa, descarta o reingresa; con archivo, lo adjunta a la etapa (multipart). */

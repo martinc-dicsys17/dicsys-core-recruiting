@@ -1,6 +1,7 @@
 import type { Page } from '@playwright/test'
 
 import { ADMIN, ClienteApi } from '../api'
+import { ganarBusqueda, personaEnIngreso } from '../incorporaciones'
 import { crearPdf, textoCv } from '../archivos'
 import { estadoDe, expect, test } from '../fixtures'
 import { candidatoEnBase } from '../helpers'
@@ -42,7 +43,8 @@ test.beforeAll(async () => {
     })
   busqueda = await alta(TITULO)
   ganada = await alta(TITULO_GANADA)
-  await api.put(`/recruiting/oportunidades/${ganada.id}`, { estado: 'Ganada' })
+  // Se gana por el camino real: se confirman las dos incorporaciones de sus dos vacantes
+  await ganarBusqueda(api, ganada.id, 2)
   sugerido = await api.post<{ id: string }>('/recruiting/candidatos', {
     nombre: 'Sara',
     apellido: `Sugerida${SUFIJO}`,
@@ -141,7 +143,8 @@ test.describe('lectura', () => {
     await expect(page.getByRole('heading', { name: 'Asignación del Proceso' })).toBeVisible()
     await expect(dato(page, 'Seniority Solicitado')).toHaveText('Semi Senior')
     await expect(dato(page, 'Modalidad de Trabajo')).toHaveText('Híbrido')
-    await expect(dato(page, 'Vacantes')).toHaveText('2 posición(es)')
+    await expect(page.getByTestId('vacantes-total')).toHaveText('2 posición(es)')
+    await expect(page.getByTestId('vacantes-cubiertas')).toHaveText('0 cubierta(s)')
     await expect(dato(page, 'Rango Salarial Pretendido')).toHaveText('A convenir')
     await expect(page.getByTestId('descripcion-busqueda')).toContainText('Equipo de plataforma')
     await expect(page.getByText('PostgreSQL', { exact: true }).first()).toBeVisible()
@@ -222,10 +225,17 @@ test.describe('edición', () => {
     await expect(estado.locator('option')).toHaveText(['Abierta', 'Pre-ingreso', 'Suspendida', 'Cancelada'])
     await estado.selectOption('Suspendida')
     await page.getByTestId('guardar-cambios').click()
+    // Suspender pide el motivo antes de guardar
+    const modal = page.getByTestId('modal-motivo-estado')
+    await modal.getByTestId('motivo-confirmar').click()
+    await expect(modal.getByTestId('motivo-error')).toBeVisible()
+    await modal.getByTestId('motivo-categoria').selectOption('presupuesto')
+    await modal.getByTestId('motivo-descripcion').fill('Se congeló el presupuesto')
+    await modal.getByTestId('motivo-confirmar').click()
     await expect(page.getByTestId('toast')).toHaveText('Búsqueda actualizada correctamente.')
     expect((await buscar(busqueda.id)).estado).toBe('Suspendida')
     const puts = monitor.mutacionesDe(/PUT \/api\/v1\/recruiting\/oportunidades\//)
-    expect(JSON.parse(puts.at(-1)!.cuerpo!)).toMatchObject({ estado: 'Suspendida' })
+    expect(JSON.parse(puts.at(-1)!.cuerpo!)).toMatchObject({ estado: 'Suspendida', motivo_categoria: 'presupuesto' })
 
     // la tasa de cancelación del dashboard la cuenta como suspendida (mismo mes de apertura)
     const mes = new Date().toISOString().slice(0, 7)
@@ -238,8 +248,50 @@ test.describe('edición', () => {
     await expect(page.getByTestId('estado-editar')).toHaveValue('Suspendida')
     await page.getByTestId('estado-editar').selectOption('Abierta')
     await page.getByTestId('guardar-cambios').click()
+    // Reabrir no pide motivo: se guarda directo
+    await expect(page.getByTestId('modal-motivo-estado')).toHaveCount(0)
     await expect(page.getByTestId('toast')).toHaveText('Búsqueda actualizada correctamente.')
     expect((await buscar(busqueda.id)).estado).toBe('Abierta')
+
+    // El historial de la ficha muestra la suspensión con su motivo y la reapertura, sin pisar el motivo anterior
+    await expect(page.getByTestId('movimiento-estado')).toHaveCount(3)
+    const suspension = page.getByTestId('movimiento-estado').filter({ hasText: 'Suspendida' }).first()
+    await expect(suspension).toContainText('Presupuesto')
+    await expect(suspension).toContainText('Se congeló el presupuesto')
+    await expect(page.getByTestId('movimiento-estado').last()).toContainText('Reapertura')
+  })
+
+  test('las vacantes totales, cubiertas y pendientes salen de las incorporaciones confirmadas, y se puede cerrar anticipadamente', async ({ page }) => {
+    const parcial = await api.post<Creada>('/recruiting/oportunidades', {
+      cliente: 'Cliente Ficha E2E',
+      titulo: `Ficha Parcial E2E ${SUFIJO}`,
+      estado: 'Abierta',
+      vacantes: 2,
+      skills: [],
+      habilidades: [],
+      skills_deseadas: [],
+    })
+    await personaEnIngreso(api, parcial.id, { confirmar: true, prefijo: 'Par' })
+    await abrir(page, parcial.id)
+    await expect(page.getByTestId('vacantes-total')).toHaveText('2 posición(es)')
+    await expect(page.getByTestId('vacantes-cubiertas')).toHaveText('1 cubierta(s)')
+    await expect(page.getByTestId('vacantes-pendientes')).toHaveText('1 pendiente(s)')
+
+    // Cierre anticipado: pide confirmación y motivo; queda Ganada y se distingue del cierre por vacantes cubiertas
+    await page.getByTestId('cerrar-anticipado').click()
+    const modal = page.getByTestId('modal-motivo-estado')
+    await expect(modal.getByTestId('motivo-aviso')).toContainText('Se cubrieron 1 de 2 vacantes')
+    await modal.getByTestId('motivo-categoria').selectOption('cubierta_otro_medio')
+    await modal.getByTestId('motivo-confirmar').click()
+    await expect(page.getByTestId('toast')).toHaveText('Búsqueda cerrada anticipadamente.')
+    await expect(page.getByTestId('aviso-busqueda-ganada')).toContainText('Cerrada anticipadamente con vacantes pendientes')
+    await expect(page.getByTestId('cierre-anticipado')).toBeVisible()
+    await expect(page.getByTestId('cerrar-anticipado')).toHaveCount(0)
+    const cierre = page.getByTestId('movimiento-estado').last()
+    await expect(cierre).toContainText('Cierre anticipado con vacantes pendientes')
+    await expect(cierre).toContainText('Posición cubierta por otro medio')
+    const real = await buscar(parcial.id)
+    expect(real.estado).toBe('Ganada')
   })
 
   test('el área editada se guarda, se ve al volver a abrir y el filtro Área del Dashboard la encuentra', async ({ page }) => {
@@ -403,6 +455,8 @@ test.describe('búsqueda Ganada', () => {
   test('es de solo consulta: aviso, sin «Editar», sin Smart Matching ni acciones', async ({ page }) => {
     await abrir(page, ganada.id)
     await expect(page.getByTestId('aviso-busqueda-ganada')).toContainText('Búsqueda Ganada y cerrada')
+    await expect(page.getByTestId('cierre-vacantes-cubiertas')).toContainText('Se cubrieron todas las vacantes (2 de 2)')
+    await expect(page.getByTestId('vacantes-pendientes')).toHaveText('0 pendiente(s)')
     await expect(page.locator('h1 + span')).toHaveText('Ganada')
     await expect(page.getByTestId('editar')).toHaveCount(0)
     await expect(page.getByRole('heading', { name: 'Candidatos Sugeridos (Match de Skills)' })).toHaveCount(0)

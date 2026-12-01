@@ -16,6 +16,11 @@ export interface Oportunidad {
   seniority: string | null
   modalidad: string | null
   vacantes: number
+  /** Se calculan desde las incorporaciones confirmadas (no son un contador aparte). */
+  vacantes_cubiertas: number
+  vacantes_pendientes: number
+  /** Solo si está Ganada: cerrada al cubrir todas las vacantes o anticipadamente, con vacantes pendientes. */
+  cierre: 'vacantes_cubiertas' | 'anticipado' | null
   rango: string | null
   prioridad: string | null
   tipo: string
@@ -56,6 +61,21 @@ export interface CandidatoAsignado {
   etapa: string
   etapa_actual: string
   es_anonimo: boolean
+  /** Incorporación real confirmada de esta postulación (el grupo EXTERNOS no la ve). */
+  fecha_incorporacion?: string | null
+}
+
+/** Un cambio de estado de la búsqueda (`HistorialEstadoItem`). */
+export interface MovimientoEstado {
+  id: string
+  estado_anterior: string | null
+  estado_nuevo: string
+  fecha_cambio: string
+  usuario_id: string | null
+  usuario_nombre: string | null
+  motivo_categoria: string | null
+  motivo_descripcion: string | null
+  cierre: 'vacantes_cubiertas' | 'anticipado' | null
 }
 
 /** Candidato sugerido por Smart Matching (`CandidatoCompatible`). */
@@ -88,6 +108,9 @@ export interface CambiosBusqueda {
   descripcion: string | null
   area: string
   estado?: string
+  /** El motivo viaja con el cambio de estado (obligatorio al suspender o cancelar). */
+  motivo_categoria?: string
+  motivo_descripcion?: string | null
 }
 
 /** Valores del formulario de edición (se guardan Área, Estado, Descripción y Skills deseadas; el resto es de lectura). */

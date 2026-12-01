@@ -1,6 +1,7 @@
 import type { Page } from '@playwright/test'
 
 import { ADMIN, ClienteApi } from '../api'
+import { personaEnIngreso } from '../incorporaciones'
 import { crearPdf } from '../archivos'
 import { estadoDe, expect, test } from '../fixtures'
 
@@ -8,7 +9,7 @@ import { estadoDe, expect, test } from '../fixtures'
  * Pipeline (ítem «gestion_busquedas»). Criterio legacy (asignar_candidato_hub.html y pipeline.html): vista global con
  * búsqueda por texto y detalle emergente de cada cifra, selección individual, filtro de candidatos y selector de vista
  * en la URL; Pipeline de una búsqueda con contadores y filtro por etapa, Mover Etapa (saltos, pretensión salarial de
- * RRHH a Líder y adjunto), Descartar (motivos de la etapa), Reingresar, Ingreso que cierra la búsqueda como Ganada,
+ * RRHH a Líder y adjunto), Descartar (motivos de la etapa), Reingresar, Ingreso (que no cierra la búsqueda: la incorporación se confirma aparte y la cierra al cubrir las vacantes),
  * enlaces con «volver» y acceso con el ítem (sin él: 403). Los datos se crean con el backend dentro de la prueba y el
  * resultado se comprueba también contra el backend.
  */
@@ -368,25 +369,46 @@ test.describe('Pipeline de una búsqueda', () => {
   })
 })
 
-test.describe('Ingreso cierra la búsqueda como Ganada', () => {
+test.describe('Ingreso no cierra la búsqueda: la incorporación se confirma aparte', () => {
   test.use({ storageState: estadoDe('autorizado') })
 
-  test('al confirmar el Ingreso la búsqueda queda Ganada y solo de consulta', async ({ page }) => {
+  test('llegar a Ingreso deja la incorporación pendiente; al cubrir las dos vacantes la búsqueda queda Ganada y solo de consulta', async ({ page }) => {
     await abrirPipeline(page, ganable.id)
     await expect(fila(page, 'activoGanada').getByTestId('mover-etapa')).toBeEnabled()
     await fila(page, 'examen').getByTestId('mover-etapa').click()
     const modal = page.getByTestId('modal-mover')
     await expect(modal.getByTestId('nueva-etapa')).toHaveValue('Ingreso')
-    const recarga = page.waitForEvent('load', { timeout: 15_000 })
     await modal.getByTestId('confirmar-avance').click()
-    await expect(toast(page)).toHaveText(`Se movió a ${cands.examen!.nombre} a Ingreso. La búsqueda quedó Ganada y cerrada.`)
+    await expect(toast(page)).toHaveText(`Se movió a ${cands.examen!.nombre} a Ingreso. Falta confirmar su incorporación real.`)
 
-    // Se recarga sola y queda bloqueada
-    await recarga
+    // Llegar a Ingreso no es empezar: la búsqueda sigue abierta y la persona figura con la incorporación pendiente
+    await expect(page.getByTestId('estado-busqueda')).toHaveText('Abierta')
+    await expect(page.getByTestId('aviso-busqueda-ganada')).toHaveCount(0)
+    await expect(fila(page, 'examen').getByTestId('incorporacion-badge')).toHaveText('Ingreso: incorporación pendiente')
+    expect((await api.get<{ estado: string }>(`/recruiting/oportunidades/${ganable.id}`)).estado).toBe('Abierta')
+    await expect(fila(page, 'activoGanada').getByTestId('mover-etapa')).toBeEnabled()
+
+    // Se confirma la primera incorporación: 1 de 2 vacantes, la búsqueda sigue abierta
+    await fila(page, 'examen').getByTestId('incorporacion').click()
+    const incorporacion = page.getByTestId('modal-incorporacion')
+    await expect(incorporacion.getByTestId('incorporacion-estado')).toHaveText('Pendiente de confirmar')
+    await expect(incorporacion.getByTestId('incorporacion-vacantes')).toContainText('0 de 2')
+    await incorporacion.getByTestId('confirmar-incorporacion-guardar').click()
+    await expect(toast(page)).toContainText('Vacantes cubiertas: 1 de 2.')
+    await expect(incorporacion.getByTestId('incorporacion-estado')).toHaveText('Confirmada')
+    await page.getByTestId('modal-incorporacion').getByText('Cerrar', { exact: true }).click()
+    await expect(fila(page, 'examen').getByTestId('incorporacion-badge')).toContainText('Incorporado el')
+    await expect(page.getByTestId('vacantes-pipeline')).toContainText('cubiertas: 1')
+    await expect(page.getByTestId('estado-busqueda')).toHaveText('Abierta')
+
+    // La segunda incorporación cubre la última vacante: la búsqueda se cierra sola como Ganada
+    await personaEnIngreso(api, ganable.id, { confirmar: true, prefijo: 'Seg' })
+    await page.reload()
     await expect(page.getByTestId('pipeline-titulo')).toBeVisible()
     await expect(page.getByTestId('aviso-busqueda-ganada')).toBeVisible()
+    await expect(page.getByTestId('aviso-busqueda-ganada')).toContainText('Se cubrieron todas las vacantes (2 de 2)')
     await expect(page.getByTestId('estado-busqueda')).toHaveText('Ganada')
-    await expect(fila(page, 'examen')).toContainText('Ingreso Confirmado')
+    await expect(fila(page, 'examen')).toContainText('Incorporado el')
     const mover = fila(page, 'activoGanada').getByTestId('mover-etapa')
     await expect(mover).toBeDisabled()
     await expect(mover).toHaveAttribute('title', 'La búsqueda está Ganada y cerrada')

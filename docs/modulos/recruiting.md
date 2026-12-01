@@ -126,6 +126,110 @@ postulación. Una postulación descartada o que volvió atrás sigue contando en
   Pendiente / Aceptada / Rechazada».
 - **Datos históricos**: no se cargaron ofertas de lo anterior (no hay evidencia): quedan como no verificables.
 
+### Historial de estados, incorporación real y varias vacantes (revisión 0012)
+
+Las estructuras de esta revisión las usa el circuito operativo (Búsquedas, Pipeline y sus servicios; ver «Cómo se usan»
+más abajo). **Los Dashboards todavía no las leen**: sus cálculos no cambiaron y se actualizarán en una etapa posterior.
+Se agregaron en la revisión `0012_historial_de_estados_de_busqueda_e_incorporacion_real.py` (aditiva: no toca ni mueve datos,
+y no completa ningún histórico, porque no hay evidencia de cuándo cambiaron de estado las búsquedas anteriores ni de cuándo
+empezaron a trabajar los ya ingresados).
+
+| Estructura | Para qué sirve |
+|---|---|
+| Tabla `recruiting_historial_estados_busqueda` (`HistorialEstadoBusqueda`) | Cada cambio de estado de una búsqueda (suspensión, reapertura, cancelación, cierre): una fila por cambio, que no se actualiza ni se borra. Permite reconstruir la cronología y, más adelante, medir cancelaciones y suspensiones por la fecha real del cambio. |
+| Columnas nuevas de `recruiting_gestionBusqueda` (`GestionBusqueda`) | La incorporación real **de esa postulación** (candidato + búsqueda): `fecha_incorporacion`, `ingreso_confirmado_at` e `ingreso_confirmado_por_id` (cuándo y quién confirmó el ingreso en el sistema) y `fecha_incorporacion_actualizada_at` y `_por_id` (la última actualización de la fecha). Todas nullable: sin confirmar es NULL. |
+| Tabla `recruiting_historial_incorporaciones` (`HistorialIncorporacion`) | Auditoría de cada confirmación o corrección de la fecha: fecha anterior (NULL la primera vez), fecha nueva, usuario, fecha y hora, motivo. |
+
+`recruiting_historial_estados_busqueda`: `id`, `empresa_id` (FK `core_empresas`), `oportunidad_id` (FK `recruiting_oportunidades`),
+`estado_anterior` (NULL si no se conoce), `estado_nuevo`, `fecha_cambio` (fecha y hora exactas, UTC), `usuario_id` (FK
+`core_usuarios`, NULL si no se conoce), `motivo_categoria`, `motivo_descripcion` y `created_at`.
+- Restricciones: `estado_nuevo` y `estado_anterior` son uno de los cinco estados de una búsqueda (Abierta, Pre-ingreso,
+  Suspendida, Ganada, Cancelada); un cambio cambia de verdad (`estado_anterior <> estado_nuevo`); y `motivo_categoria`, si
+  está, es una de las seis categorías, guardadas como clave sin tildes: `decision_cliente` (decisión del cliente o del área
+  solicitante), `cambio_prioridades` (de prioridades del negocio), `presupuesto`, `cubierta_otro_medio` (la posición se cubrió
+  por otro medio), `decision_recruiting` y `otros`.
+- Índices: `(oportunidad_id, fecha_cambio)` para la cronología de una búsqueda, y `empresa_id` y `usuario_id`.
+- Una reapertura es un cambio de Suspendida a Abierta; una búsqueda tiene tantos movimientos como cambios tuvo.
+
+`recruiting_gestionBusqueda`: la fecha y su confirmación van juntas (CHECK `(fecha_incorporacion IS NULL) =
+(ingreso_confirmado_at IS NULL)`), los dos usuarios son FK a `core_usuarios` y hay un índice parcial `(empresa_id,
+fecha_incorporacion)` para los ingresos por mes. La fecha real es independiente de cuándo la postulación llegó a la etapa
+Ingreso del Pipeline.
+
+`recruiting_historial_incorporaciones`: `id`, `empresa_id`, `gestion_id` (FK `recruiting_gestionBusqueda`: la postulación),
+`fecha_anterior`, `fecha_nueva`, `usuario_id`, `fecha_modificacion` y `motivo`. CHECK: la fecha cambia de verdad. Índice
+`(gestion_id, fecha_modificacion)`.
+
+**Varias vacantes.** No hace falta nada más que el campo `recruiting_oportunidades.vacantes` que ya existía: cada persona tiene
+su propia postulación (única por candidato y búsqueda) con su fecha de incorporación. Las vacantes cubiertas son las
+postulaciones vigentes de la búsqueda con `fecha_incorporacion`, y las pendientes, `vacantes` menos esas: no hay un contador
+aparte que se pueda desincronizar.
+
+#### Cómo se usan
+
+Toda la lógica vive en el backend (`estados_busqueda_services.py` e `incorporaciones_services.py`); las pantallas solo
+consumen los endpoints. No hay otra forma de cambiar el estado de una búsqueda ni de confirmar una incorporación.
+
+- **Historial de estados.** `EstadoBusquedaService` es el único que cambia `recruiting_oportunidades.estado`: valida, cambia
+  el estado y agrega la fila del historial (empresa, búsqueda, estado anterior y nuevo, fecha y hora UTC, usuario de la
+  sesión, categoría y descripción del motivo) **en la misma transacción** del que lo llama: si falla el historial no cambia
+  el estado, y al revés. Un cambio al mismo estado no registra nada. Lo usan el alta (`POST /oportunidades`: primer
+  movimiento, sin estado anterior), la edición (`PUT /oportunidades/{id}` con `estado`, junto con los demás datos) y las
+  incorporaciones (cierre automático). No se puede dar de alta una búsqueda Ganada (400: solo se llega por las incorporaciones o el cierre anticipado); en
+  cualquier otro estado el alta registra ese estado inicial, sin motivo. Una Ganada está cerrada (409).
+- **Suspender y cancelar** piden `motivo_categoria` (obligatoria; una de las seis, con la clave sin tildes que acepta
+  PostgreSQL: `decision_cliente`, `cambio_prioridades`, `presupuesto`, `cubierta_otro_medio`, `decision_recruiting`,
+  `otros`) y `motivo_descripcion` (opcional, hasta 1000 caracteres). En la pantalla, un modal pide ambas; el listado y la
+  ficha lo usan igual. **Reabrir** (Suspendida → Abierta) agrega otro movimiento y no pisa el motivo de la suspensión.
+  `GET /oportunidades/{id}/historial-estados` devuelve la cronología con el nombre de quien hizo cada cambio (no para
+  EXTERNOS: 403); la ficha la muestra en la sección «Historial de estados».
+- **Incorporación real.** Llegar a la etapa Ingreso del Pipeline **no** cierra la búsqueda ni cubre una vacante: la persona
+  figura con «incorporación pendiente». Desde el Pipeline («Confirmar incorporación») se confirma la fecha real
+  (`POST /oportunidades/{id}/candidatos/{cid}/incorporacion`): guarda `fecha_incorporacion`, `ingreso_confirmado_at` y
+  `ingreso_confirmado_por_id` (el usuario de la sesión) y agrega la fila de `recruiting_historial_incorporaciones`
+  (`fecha_anterior` NULL), todo en una transacción. Reglas: solo quien está en Ingreso, una sola vez por postulación (409,
+  también con doble clic o pedidos simultáneos), fecha no futura ni anterior a la apertura de la búsqueda, no en una búsqueda
+  Cancelada ni Ganada, y no con el candidato en Blacklist. **Corregir** (`PUT` a la misma ruta) exige el motivo, cambia
+  `fecha_incorporacion` y `fecha_incorporacion_actualizada_at`/`_por_id`, conserva quién y cuándo la confirmó y agrega una
+  fila a la auditoría sin tocar las anteriores; se puede corregir aunque la búsqueda esté Ganada. `GET` a la misma ruta
+  devuelve el estado de la confirmación, sus correcciones y las vacantes. Quien ocupa una vacante no se descarta,
+  desvincula ni rechaza (409).
+- **Varias vacantes.** La búsqueda se cierra como Ganada, en la misma transacción de la última confirmación, cuando las
+  incorporaciones confirmadas igualan a `vacantes`; el movimiento queda en el historial de estados con el usuario que
+  confirmó, sin categoría de motivo («Cierre automático: se cubrieron todas las vacantes»). Con menos no se cierra, y no se
+  pueden confirmar más incorporaciones que vacantes (409). Las confirmaciones de una búsqueda se hacen de a una: se bloquea
+  su fila (`FOR UPDATE`) y las vacantes cubiertas se cuentan con el bloqueo tomado. Se pueden tener varias personas en
+  Ingreso a la vez. Bajar `vacantes` por debajo de las confirmadas es 400; bajarlas hasta las confirmadas cierra la
+  búsqueda como al confirmar la última.
+- **Cierre anticipado.** Pasar a Ganada a mano (ficha: «Cerrar anticipadamente») exige la categoría del motivo, al menos una
+  incorporación confirmada y vacantes todavía pendientes. Una Ganada se distingue por `cierre` en la respuesta de la
+  búsqueda: `vacantes_cubiertas` (cerrada sola) o `anticipado` (con vacantes pendientes). `OportunidadResponse` trae
+  además `vacantes_cubiertas` y `vacantes_pendientes`, calculadas desde las incorporaciones.
+- **Permisos.** Confirmar y corregir exigen el ítem Pipeline y no ser del grupo EXTERNOS (`puede_confirmar_incorporacion`
+  de `GET /pipeline-permisos`); el historial de estados, el ítem Búsquedas y no ser EXTERNOS. Todo se filtra por la empresa
+  activa del JWT.
+- **Limpieza de datos** (Parámetros): borra también estas dos tablas y `recruiting_ofertas`, dependientes primero.
+
+### Cómo se actualiza el esquema (Docker)
+
+La fuente de verdad del esquema es el repositorio: los modelos (`backend/modules/*/models.py`, registrados en
+`backend/models_registry.py`) y las revisiones de Alembic versionadas en `backend/migraciones/versions`. Nadie crea columnas
+a mano. El servicio `migraciones` del `docker-compose.yml` corre `alembic upgrade head` con la imagen del backend, y el
+backend y el scheduler no arrancan hasta que termina bien. Los detalles, el release y la vuelta atrás están en
+[Migraciones](../Migraciones.md).
+
+- **Una computadora que ya tiene el proyecto:** `git pull` y `docker compose up -d --build`. Antes de arrancar el backend, el
+  servicio `migraciones` aplica las revisiones pendientes (para esta, de la 0011 a la 0012) sobre la base existente, sin perder
+  datos. Para migrar sin levantar nada más: `docker compose run --rm migraciones`; y para comprobar que base y modelos
+  coinciden: `docker compose run --rm migraciones alembic check` («No new upgrade operations detected»).
+- **Una instalación nueva desde cero:** `git clone`, completar `.env` y `docker compose up -d --build`. El servicio
+  `migraciones` crea toda la estructura desde una base vacía (de la 0001 a la última revisión).
+- **Producción (release):** primero `docker compose -f docker-compose.yml run --rm migraciones`, después `up -d`, como indica
+  Migraciones. Esta revisión se aplicó en la base de desarrollo local; en producción la aplica el release.
+- **Crear una revisión nueva (devs):** cambiar los modelos y correr `docker compose run --rm migraciones alembic revision
+  --autogenerate -m "..."`; se lee y se corrige a mano lo que autogenerate no ve (CHECK, claves foráneas sin nombre) y la
+  revisión viaja en el mismo commit que los modelos.
+
 ### Limitaciones del modelo de datos
 
 - **Aceptación de ofertas**: solo hay ofertas desde que existe `recruiting_ofertas`; las anteriores no se pueden
@@ -141,14 +245,16 @@ postulación. Una postulación descartada o que volvió atrás sigue contando en
   suspendidas) / búsquedas abiertas en el período.
 - **Equipo externo**: respeta el período (de un año o de todos), el área y el seniority de la búsqueda con el mismo
   criterio que el resto; sigue acotado a la empresa activa y al rol Administrador.
-- **Ingresos y vacantes**: el primer ingreso cierra la búsqueda como Ganada aunque tenga más de una vacante (`vacantes` no
-  se aplica), y no hay fecha real de incorporación: se usa el pase a Ingreso.
-- **Cancelación**: no hay historial de estados de búsqueda (ni fecha de cancelación o suspensión; `updated_at` no
-  garantiza ese evento), así que no se mide cuántas se cancelaron *dentro* del período ni su evolución: el valor es el
-  estado actual de las búsquedas abiertas en el período. No existe el estado «Congelada»: el que corresponde es
-  «Suspendida». Haría falta un historial de cambios de estado de la búsqueda (estado anterior, nuevo y fecha).
-- **Cierre**: una búsqueda pasada a Ganada a mano, sin un movimiento a Ingreso, no tiene fecha de cierre: no se promedia
-  y se informa la cantidad.
+- **Ingresos y vacantes**: el circuito operativo ya guarda la fecha real de incorporación por postulación y cierra la
+  búsqueda al cubrir todas sus vacantes, pero **el Dashboard todavía no lo lee**: sigue usando el pase a Ingreso del
+  historial del Pipeline y no aplica `vacantes`. Se actualiza en la etapa final.
+- **Cancelación**: el Dashboard todavía no usa el historial de estados (`recruiting_historial_estados_busqueda`), que se
+  llena desde la revisión 0012 y no tiene datos anteriores, así que no mide cuántas se cancelaron *dentro* del período ni
+  su evolución: el valor es el estado actual de las búsquedas abiertas en el período. No existe el estado «Congelada»: el
+  que corresponde es «Suspendida».
+- **Cierre**: el Dashboard toma como cierre el primer movimiento a Ingreso del historial del Pipeline; una búsqueda Ganada
+  sin ese movimiento (por ejemplo, cerrada anticipadamente) no tiene fecha de cierre: no se promedia y se informa la
+  cantidad.
 - **Embudo**: una postulación que cambió de etapa sin dejar historial queda fuera de la conversión (se informa); si
   ninguna del período tiene historial, la conversión no se calcula y solo se muestra la distribución actual.
 
@@ -266,6 +372,13 @@ redirigen a `/v2/...` conservando los parámetros, con el ítem `recruiting.opor
 Los avisos que antes daba el «flash» de Flask (sin permiso de crear, búsqueda inexistente o no asignada) viajan al
 listado por `sessionStorage` (`busquedas/aviso.ts`).
 
+Estados con motivo: «Cancelar búsqueda» del listado, y suspender o cancelar desde la edición de la ficha, abren el modal
+`busquedas/components/ModalMotivoEstado.vue` (categoría obligatoria y descripción opcional; las categorías y sus
+etiquetas están en `busquedas/motivos.ts`); reabrir no pide motivo. La ficha muestra las vacantes totales, cubiertas y
+pendientes, el aviso de cierre (por vacantes cubiertas o anticipado), el botón «Cerrar anticipadamente» (con al menos una
+incorporación confirmada y vacantes pendientes) y la sección «Historial de estados» (`HistorialEstados.vue`, no para
+EXTERNOS).
+
 Lo que sigue en Flask, y por qué:
 
 - `POST /recruiting/oportunidades/<id>/cargar-cv` y `/actualizar-cv`: la carga de CV desde una búsqueda asignada
@@ -283,7 +396,8 @@ Lo que sigue en Flask, y por qué:
 |---|---|
 | `GET /oportunidades` | Listado paginado (`pagina`, `por_pagina`) con `busqueda`, `estado`, `cliente`, `tipo` |
 | `POST /oportunidades` | Alta (403 para EXTERNOS; 400 si el estado o el puesto no son válidos o ya existe el título para el cliente) |
-| `GET/PUT /oportunidades/{id}` | Ficha y edición parcial (409 si está Ganada) |
+| `GET/PUT /oportunidades/{id}` | Ficha y edición parcial (409 si está Ganada). El cambio de `estado` lleva `motivo_categoria` (obligatoria al suspender, cancelar o cerrar anticipadamente) y `motivo_descripcion`, y queda en el historial de estados |
+| `GET /oportunidades/{id}/historial-estados` | Cronología de los cambios de estado (quién, cuándo y por qué); 403 para EXTERNOS |
 | `POST /oportunidades/{id}/asignar`, `/desasignar` | El reclutador toma la búsqueda o la libera |
 | `POST /oportunidades/{id}/reclutador` | Asigna o reasigna el reclutador con un nombre activo del catálogo |
 | `PUT/DELETE /oportunidades/{id}/externo` | Asigna, reemplaza o quita el usuario externo (admin y grupos de Recruiting) |
@@ -301,8 +415,9 @@ Lo que sigue en Flask, y por qué:
   `PUT /oportunidades/{id}`; la ficha no muestra «Editar» ni entra en edición por `/editar` o `?edit=true`, según
   `puede_editar_busquedas` de `GET /oportunidades/permisos`), cancela ni asigna candidatos ni reclutadores, y no ve el
   líder, el tipo ni Smart Matching.
-- **Búsqueda Ganada = cerrada**: no admite cambios, asignaciones ni candidatos (409). Pasa a Ganada sola cuando un
-  candidato llega a Ingreso.
+- **Búsqueda Ganada = cerrada**: no admite cambios, asignaciones ni candidatos (409). Pasa a Ganada sola al confirmarse la
+  incorporación de su última vacante, o a mano con el cierre anticipado (ver «Cómo se usan»); llegar a Ingreso ya no la
+  cierra.
 - **Blacklist**: Smart Matching no sugiere candidatos bloqueados y asignar uno responde 409 (ver Candidatos).
 - **Contadores del embudo** (`candidatos_pipeline`, `coordinando_entrevista`...): salen del Pipeline real
   (`recruiting_gestionBusqueda`), no dependen de quién consulta, no cuentan descartados y el listado y el detalle los
@@ -338,6 +453,12 @@ del menú apunta a `/recruiting/asignar-candidato` (la URL que arma `url_for` pa
 como alias, y `/v2/recruiting/asignar-candidato` exige el mismo permiso. En el Pipeline de una búsqueda se resalta
 «Pipeline», no «Búsquedas» (`meta.itemMenu` de la ruta).
 
+Incorporación real: en la tabla, una persona en Ingreso muestra «Ingreso: incorporación pendiente» o «Incorporado el
+dd/mm/aaaa». El botón «Confirmar incorporación» (o «Incorporación», si ya está confirmada) abre `ModalIncorporacion.vue`:
+confirma la fecha real, la corrige con motivo y muestra quién y cuándo, el historial y las vacantes. La cabecera muestra
+las vacantes cubiertas y pendientes. El botón sale con `puede_confirmar_incorporacion` de `GET /pipeline-permisos`; la
+ficha del pipeline de un candidato («Ver Detalles») muestra el estado de la incorporación de solo lectura.
+
 Lo que sigue en Flask, y por qué:
 
 - `PUT|POST /recruiting/oportunidades/<id>/candidatos/<cid>/etapa`: mover, descartar y reingresar. Con un adjunto es
@@ -359,6 +480,7 @@ Lo que sigue en Flask, y por qué:
 | `GET /motivos-descarte?etapa=` | Motivos de descarte de la etapa (sin motivos propios, los de Screening) |
 | `PUT /oportunidades/{id}/candidatos/{cid}/etapa` | Mover, descartar o reingresar |
 | `GET /oportunidades/{id}/candidatos/{cid}/historial` | Movimientos del candidato en la búsqueda |
+| `GET/POST/PUT /oportunidades/{id}/candidatos/{cid}/incorporacion` | Estado de la incorporación real (con su auditoría y las vacantes), confirmarla (201) y corregir su fecha con motivo |
 | `POST/GET /oportunidades/{id}/candidatos/{cid}/archivos-etapa`, `GET /archivos-etapa/{id}/descargar` | Adjuntos de etapa (hasta 10 MB) |
 | `POST /oportunidades/{id}/candidatos/cargar-cv`, `/actualizar-cv`, `/nuevo` | Alta desde la búsqueda asignada (solo EXTERNOS) |
 | `GET /candidatos-duplicados`, `GET .../{id}`, `POST .../{id}/resolver` | Revisión de CV duplicados (solo internos) |
@@ -377,8 +499,10 @@ desde la búsqueda: Búsquedas; duplicados: Dashboard).
   Entrevista RRHH, con el motivo de reingreso obligatorio.
 - **Pretensión salarial bruta** (entero positivo, ARS) obligatoria al pasar de Entrevista RRHH a Entrevista Líder Dicsys.
 - **Observación** de un movimiento: hasta 50 caracteres (el descarte no tiene límite).
-- **Ingreso cierra la búsqueda** (Ganada) en la misma transacción; una Ganada no admite movimientos (409). El único
-  adjunto que admite es el del movimiento a Ingreso que la cerró (mismo usuario, dentro de 10 minutos, uno por candidato).
+- **Ingreso no cierra la búsqueda**: deja a la persona con la incorporación pendiente (se pueden tener varias a la vez). La
+  incorporación se confirma aparte y la búsqueda pasa a Ganada al confirmar la última vacante. Una Ganada no admite
+  movimientos ni adjuntos (409); el adjunto del movimiento a Ingreso se sube con la búsqueda todavía abierta.
+- **Quien tiene la incorporación confirmada** no se descarta (409).
 - **Cada movimiento** deja su fila en `recruiting_historial_pipeline`.
 - **Blacklist**: un candidato bloqueado no se mueve, descarta ni reingresa (409), y no aparece en la tabla, las columnas,
   el resumen ni los contadores; su gestión queda intacta y vuelve al reactivarlo.

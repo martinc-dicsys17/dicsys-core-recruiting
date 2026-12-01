@@ -104,6 +104,23 @@ def fecha_hoy() -> date:
     return utc_now().date()
 
 
+# Estados de una búsqueda (los mismos que OportunidadService.ESTADOS_VALIDOS) y categorías del motivo de un cambio de
+# estado. Las categorías se guardan como clave sin tildes; el texto que ve el usuario lo pone la interfaz.
+ESTADOS_BUSQUEDA = ("Abierta", "Pre-ingreso", "Suspendida", "Ganada", "Cancelada")
+CATEGORIAS_MOTIVO_ESTADO_BUSQUEDA = (
+    "decision_cliente",  # decisión del cliente o del área solicitante
+    "cambio_prioridades",  # cambio de prioridades del negocio
+    "presupuesto",
+    "cubierta_otro_medio",  # la posición se cubrió por otro medio
+    "decision_recruiting",
+    "otros",
+)
+
+
+def _lista_sql(valores) -> str:
+    return ", ".join(f"'{v}'" for v in valores)
+
+
 class Solicitud(Base):
     """
     Modelo de Solicitud / Oportunidad / Búsqueda para Recruiting.
@@ -301,6 +318,28 @@ class GestionBusqueda(Base):
     # Fecha de última transición
     fecha_cambio_etapa = Column(DateTime, nullable=True, default=utc_now)
 
+    # Incorporación real de la persona (cuándo empezó a trabajar), propia de esta postulación (candidato + búsqueda) e
+    # independiente de cuándo llegó a la etapa Ingreso. NULL = todavía no confirmada: las anteriores no se completan
+    # con fechas inventadas. Con varias vacantes, cada postulación lleva la suya; las cubiertas son las que tienen
+    # fecha (sin contador aparte que se pueda desincronizar). Cada cambio de la fecha queda en
+    # recruiting_historial_incorporaciones.
+    fecha_incorporacion = Column(Date, nullable=True)
+    # Cuándo y quién confirmó el ingreso en el sistema, y la última vez que se actualizó la fecha y quién
+    ingreso_confirmado_at = Column(DateTime, nullable=True)
+    ingreso_confirmado_por_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("core_usuarios.id", name="fk_recruiting_gestion_busqueda_ingreso_confirmado_por"),
+        nullable=True,
+        index=True,
+    )
+    fecha_incorporacion_actualizada_at = Column(DateTime, nullable=True)
+    fecha_incorporacion_actualizada_por_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("core_usuarios.id", name="fk_recruiting_gestion_busqueda_incorporacion_actualizada_por"),
+        nullable=True,
+        index=True,
+    )
+
     # Auditoría y Soft Delete
     activo = Column(Boolean, nullable=False, default=True)
     deleted_at = Column(DateTime, nullable=True, default=None)
@@ -324,6 +363,18 @@ class GestionBusqueda(Base):
         CheckConstraint(
             "pretension_salarial_bruta_ars IS NULL OR pretension_salarial_bruta_ars >= 0",
             name="ck_recruiting_gestion_busqueda_pretension_no_negativa",
+        ),
+        # incorporacion_real: la fecha y su confirmación van juntas (no hay una sin la otra)
+        CheckConstraint(
+            "(fecha_incorporacion IS NULL) = (ingreso_confirmado_at IS NULL)",
+            name="ck_recruiting_gestion_busqueda_incorporacion_confirmada",
+        ),
+        # incorporacion_real: ingresos por mes y de una empresa (solo las postulaciones con fecha confirmada)
+        Index(
+            "idx_recruiting_gestion_busqueda_fecha_incorporacion",
+            "empresa_id",
+            "fecha_incorporacion",
+            postgresql_where=text("fecha_incorporacion IS NOT NULL"),
         ),
     )
 
@@ -394,6 +445,84 @@ class Oferta(Base):
         ),
         CheckConstraint(
             "(estado = 'Pendiente') = (fecha_respuesta IS NULL)", name="ck_recruiting_ofertas_respuesta_coherente"
+        ),
+    )
+
+
+class HistorialEstadoBusqueda(Base):
+    """
+    Historial inmutable de los cambios de estado de una búsqueda: suspensión, reapertura, cancelación, cierre...
+    Cada cambio agrega una fila (nunca se actualiza ni se borra), así se reconstruye cronológicamente qué le pasó a la
+    búsqueda y cuándo. Hasta que existió esta tabla el sistema solo guardaba el estado actual: lo anterior no se
+    reconstruye, no se completa con fechas inventadas, y por eso estado_anterior puede ser NULL.
+    """
+    __tablename__ = "recruiting_historial_estados_busqueda"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    empresa_id = Column(UUID(as_uuid=True), ForeignKey("core_empresas.id"), nullable=False, index=True)
+    oportunidad_id = Column(UUID(as_uuid=True), ForeignKey("recruiting_oportunidades.id"), nullable=False)
+
+    estado_anterior = Column(String(50), nullable=True)
+    estado_nuevo = Column(String(50), nullable=False)
+    # Fecha y hora exactas del cambio (UTC, naive como el resto del módulo)
+    fecha_cambio = Column(DateTime, nullable=False, default=utc_now)
+    usuario_id = Column(UUID(as_uuid=True), ForeignKey("core_usuarios.id"), nullable=True, index=True)
+
+    # Por qué se hizo el cambio: una categoría cerrada y, si hace falta, el detalle
+    motivo_categoria = Column(String(40), nullable=True)
+    motivo_descripcion = Column(Text, nullable=True)
+
+    created_at = Column(DateTime, nullable=False, default=utc_now)
+
+    oportunidad = relationship("Solicitud", foreign_keys=[oportunidad_id], lazy="noload")
+    usuario_rel = relationship("Usuario", foreign_keys=[usuario_id], lazy="noload")
+
+    __table_args__ = (
+        # La cronología de una búsqueda
+        Index("idx_recruiting_historial_estados_busqueda_cronologia", "oportunidad_id", "fecha_cambio"),
+        CheckConstraint(
+            f"estado_nuevo IN ({_lista_sql(ESTADOS_BUSQUEDA)})", name="ck_recruiting_historial_estados_nuevo"
+        ),
+        CheckConstraint(
+            f"estado_anterior IS NULL OR estado_anterior IN ({_lista_sql(ESTADOS_BUSQUEDA)})",
+            name="ck_recruiting_historial_estados_anterior",
+        ),
+        CheckConstraint(
+            "estado_anterior IS NULL OR estado_anterior <> estado_nuevo", name="ck_recruiting_historial_estados_cambia"
+        ),
+        CheckConstraint(
+            f"motivo_categoria IS NULL OR motivo_categoria IN ({_lista_sql(CATEGORIAS_MOTIVO_ESTADO_BUSQUEDA)})",
+            name="ck_recruiting_historial_estados_categoria",
+        ),
+    )
+
+
+class HistorialIncorporacion(Base):
+    """
+    Auditoría de la fecha real de incorporación de una postulación: cada vez que se confirma o se corrige, una fila con
+    la fecha anterior (NULL la primera vez), la nueva, quién, cuándo y el motivo de la corrección. Inmutable: la fecha
+    vigente vive en recruiting_gestionBusqueda.fecha_incorporacion y esta tabla guarda cómo llegó a ser esa.
+    """
+    __tablename__ = "recruiting_historial_incorporaciones"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    empresa_id = Column(UUID(as_uuid=True), ForeignKey("core_empresas.id"), nullable=False, index=True)
+    # La postulación (candidato + búsqueda): su fila de recruiting_gestionBusqueda
+    gestion_id = Column(UUID(as_uuid=True), ForeignKey("recruiting_gestionBusqueda.id"), nullable=False)
+
+    fecha_anterior = Column(Date, nullable=True)
+    fecha_nueva = Column(Date, nullable=False)
+    usuario_id = Column(UUID(as_uuid=True), ForeignKey("core_usuarios.id"), nullable=True, index=True)
+    fecha_modificacion = Column(DateTime, nullable=False, default=utc_now)
+    motivo = Column(Text, nullable=True)
+
+    gestion = relationship("GestionBusqueda", foreign_keys=[gestion_id], lazy="noload")
+    usuario_rel = relationship("Usuario", foreign_keys=[usuario_id], lazy="noload")
+
+    __table_args__ = (
+        Index("idx_recruiting_historial_incorporaciones_cronologia", "gestion_id", "fecha_modificacion"),
+        CheckConstraint(
+            "fecha_anterior IS NULL OR fecha_anterior <> fecha_nueva", name="ck_recruiting_historial_incorporaciones_cambia"
         ),
     )
 

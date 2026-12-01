@@ -71,6 +71,10 @@ export interface BusquedaPipeline {
   seniority: string | null
   modalidad: string | null
   vacantes: number | null
+  /** Calculadas desde las incorporaciones confirmadas. */
+  vacantes_cubiertas?: number
+  vacantes_pendientes?: number
+  cierre?: 'vacantes_cubiertas' | 'anticipado' | null
   externo_id: string | null
 }
 
@@ -93,6 +97,9 @@ export interface CandidatoPipeline {
   es_anonimo: boolean
   es_externo: boolean
   presentado_por: string | null
+  /** Incorporación real confirmada de esta postulación (null = sin confirmar; el grupo EXTERNOS no la ve). */
+  fecha_incorporacion?: string | null
+  ingreso_confirmado_at?: string | null
 }
 
 /** Acciones que el usuario ve en el Pipeline (`PermisosPipeline`). El backend las valida igual en cada endpoint. */
@@ -106,6 +113,7 @@ export interface PermisosPipeline {
   puede_ver_smart_matching: boolean
   puede_cargar_cv_general: boolean
   puede_cargar_cv_en_busqueda: boolean
+  puede_confirmar_incorporacion: boolean
 }
 
 export interface MotivoDescarte {
@@ -146,3 +154,35 @@ export interface Oferta {
 }
 
 export type TipoToast = 'success' | 'warning'
+
+/** Una fila de la auditoría de la incorporación: la confirmación y cada corrección (`IncorporacionHistorialItem`). */
+export interface CambioIncorporacion {
+  id: string
+  fecha_anterior: string | null
+  fecha_nueva: string
+  usuario_nombre: string | null
+  fecha_modificacion: string
+  motivo: string | null
+}
+
+/** Incorporación real de una postulación y estado de las vacantes de la búsqueda (`IncorporacionResponse`). */
+export interface Incorporacion {
+  gestion_id: string
+  oportunidad_id: string
+  candidato_id: string
+  etapa_actual: string
+  /** Llegó a Ingreso, todavía no está confirmada y la búsqueda admite confirmar. */
+  confirmable: boolean
+  confirmada: boolean
+  fecha_incorporacion: string | null
+  ingreso_confirmado_at: string | null
+  ingreso_confirmado_por: string | null
+  fecha_incorporacion_actualizada_at: string | null
+  fecha_incorporacion_actualizada_por: string | null
+  historial: CambioIncorporacion[]
+  busqueda_estado: string
+  vacantes: number
+  vacantes_cubiertas: number
+  vacantes_pendientes: number
+  busqueda_cerrada_por_esta_operacion: boolean
+}

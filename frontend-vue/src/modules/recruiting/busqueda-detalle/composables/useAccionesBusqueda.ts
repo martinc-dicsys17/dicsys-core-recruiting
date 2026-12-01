@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/vue-query'
 import type { Ref } from 'vue'
 
 import { busquedaRepository as repo } from '../api/busqueda.repository'
+import type { MotivoEstado } from '../../busquedas/motivos'
 import type { CambiosBusqueda, Oportunidad, TipoAviso } from '../types'
 import { claveBusqueda } from './useBusquedaDetalle'
 
@@ -13,7 +14,12 @@ export type Avisar = (tipo: TipoAviso, mensaje: string) => void
  */
 export function useAccionesBusqueda(id: Ref<string>, avisar: Avisar) {
   const cliente = useQueryClient()
-  const reflejar = (op: Oportunidad) => cliente.setQueryData(claveBusqueda(id.value), op)
+  // La búsqueda vuelve completa; el historial de estados y los candidatos se piden de nuevo (un cambio de estado agrega un
+  // movimiento al historial)
+  const reflejar = (op: Oportunidad) => {
+    cliente.setQueryData(claveBusqueda(id.value), op)
+    void cliente.invalidateQueries({ queryKey: [...claveBusqueda(id.value), 'historial-estados'] })
+  }
   const refrescarCandidatos = () =>
     Promise.all([
       cliente.invalidateQueries({ queryKey: [...claveBusqueda(id.value), 'candidatos'] }),
@@ -29,6 +35,15 @@ export function useAccionesBusqueda(id: Ref<string>, avisar: Avisar) {
       avisar('success', 'Búsqueda actualizada correctamente.')
     },
     onError: (e) => avisar('error', textoDe(e, 'Ocurrió un error al actualizar la búsqueda.')),
+  })
+
+  const cerrarAnticipado = useMutation({
+    mutationFn: (motivo: MotivoEstado) => repo.cerrarAnticipadamente(id.value, motivo),
+    onSuccess: (op) => {
+      reflejar(op)
+      avisar('success', 'Búsqueda cerrada anticipadamente.')
+    },
+    onError: (e) => avisar('error', textoDe(e, 'No se pudo cerrar la búsqueda.')),
   })
 
   const asignarReclutador = useMutation({
@@ -75,5 +90,5 @@ export function useAccionesBusqueda(id: Ref<string>, avisar: Avisar) {
       avisar('error', e instanceof Error && 'estado' in e && e.estado === 0 ? 'Error de conexión al cargar el CV.' : textoDe(e, 'No se pudo cargar el CV.')),
   })
 
-  return { guardar, asignarReclutador, asignarExterno, quitarExterno, postular, cargarCv }
+  return { guardar, cerrarAnticipado, asignarReclutador, asignarExterno, quitarExterno, postular, cargarCv }
 }

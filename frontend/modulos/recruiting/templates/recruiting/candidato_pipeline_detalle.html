@@ -106,9 +106,28 @@
 
     <!-- Historial de estados con archivos por etapa -->
     <div class="bg-white rounded-2xl border border-dark-100 shadow-soft overflow-hidden">
-        <div class="px-6 pt-3 flex justify-end">
+        <div class="px-6 pt-3 flex justify-between items-center gap-3">
+            {# Incorporación real de esta postulación (distinta de llegar a Ingreso); se confirma desde el Pipeline #}
+            {% if p.fecha_incorporacion %}
+            <span class="text-xs font-semibold text-emerald-700" data-testid="incorporacion-detalle">
+                Incorporación confirmada: {{ p.fecha_incorporacion[8:10] }}/{{ p.fecha_incorporacion[5:7] }}/{{ p.fecha_incorporacion[0:4] }}
+                {% if p.incorporacion and p.incorporacion.ingreso_confirmado_at %}
+                <span class="font-normal text-dark-500">· confirmada por {{ p.incorporacion.ingreso_confirmado_por or 'un usuario no identificado' }} el {{ (p.incorporacion.ingreso_confirmado_at | datetime_gmt3_ampm)[:10] }}</span>
+                {% endif %}
+            </span>
+            {% elif p.etapa_actual == 'Ingreso' %}
+            <span class="text-xs font-semibold text-amber-700" data-testid="incorporacion-detalle">Incorporación pendiente de confirmar</span>
+            {% else %}<span></span>{% endif %}
             <span class="text-xs text-dark-400">{{ historial | length }} movimiento{{ 's' if historial | length != 1 else '' }}</span>
         </div>
+
+        {% if p.incorporacion and p.incorporacion.historial | length > 1 %}
+        <ul class="px-6 pt-2 space-y-0.5 text-xs text-dark-600" data-testid="incorporacion-correcciones">
+            {% for c in p.incorporacion.historial if c.fecha_anterior %}
+            <li>Fecha corregida de {{ c.fecha_anterior[8:10] }}/{{ c.fecha_anterior[5:7] }}/{{ c.fecha_anterior[0:4] }} a {{ c.fecha_nueva[8:10] }}/{{ c.fecha_nueva[5:7] }}/{{ c.fecha_nueva[0:4] }} por {{ c.usuario_nombre or 'un usuario no identificado' }}{% if c.motivo %} · {{ c.motivo }}{% endif %}</li>
+            {% endfor %}
+        </ul>
+        {% endif %}
 
         {% if historial %}
         <div class="divide-y divide-dark-50">

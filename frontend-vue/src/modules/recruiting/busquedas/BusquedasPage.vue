@@ -9,6 +9,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { tomarAviso } from './aviso'
 import ExternoDialog from './components/ExternoDialog.vue'
 import FiltrosBusquedas from './components/FiltrosBusquedas.vue'
+import ModalMotivoEstado from './components/ModalMotivoEstado.vue'
 import PaginacionBusquedas from './components/PaginacionBusquedas.vue'
 import TablaBusquedas from './components/TablaBusquedas.vue'
 import {
@@ -18,6 +19,7 @@ import {
 } from './composables/useListadoBusquedas'
 import { usePermisosBusquedas } from './composables/usePermisosBusquedas'
 import { filtrosDesdeQuery, queryDesdeFiltros } from './filtros'
+import type { MotivoEstado } from './motivos'
 import type { Busqueda, FiltrosBusquedas as Filtros } from './types'
 
 const ruta = useRoute()
@@ -70,21 +72,28 @@ onMounted(() => {
 // ---- Usuario externo ----
 const conExterno = ref<Busqueda | null>(null)
 
-// ---- Cancelar búsqueda (confirmación nativa del navegador, como la pantalla anterior) ----
+// ---- Cancelar búsqueda: el modal pide la categoría del motivo (queda en el historial de estados de la búsqueda) ----
 const cancelar = useCancelarBusqueda()
 const cancelandoId = ref<string | null>(null)
+const porCancelar = ref<Busqueda | null>(null)
 
-async function cancelarBusqueda(b: Busqueda): Promise<void> {
+function cancelarBusqueda(b: Busqueda): void {
   if (cancelar.isPending.value) return
-  if (!window.confirm(`¿Estás seguro de que querés cancelar la búsqueda "${b.titulo}"? Pasará al estado Cancelada; no se eliminan sus candidatos, historial ni asignaciones.`)) return
+  porCancelar.value = b
+}
+
+async function confirmarCancelacion(motivo: MotivoEstado): Promise<void> {
+  const b = porCancelar.value
+  if (!b || cancelar.isPending.value) return
   cancelandoId.value = b.id
   try {
-    await cancelar.mutateAsync(b.id)
+    await cancelar.mutateAsync({ id: b.id, motivo })
     toast.add({ severity: 'success', summary: 'Búsqueda cancelada correctamente.', life: 5000 })
   } catch (e) {
     toast.add({ severity: 'error', summary: e instanceof Error ? e.message : 'Error de conexión al cancelar la búsqueda.', life: 8000 })
   } finally {
     cancelandoId.value = null
+    porCancelar.value = null
   }
 }
 
@@ -152,6 +161,17 @@ const ESTILOS_TOAST = { root: { class: 'top-20! z-50' } }
     </div>
 
     <ExternoDialog v-if="permisos.puede_administrar_externos" v-model:busqueda="conExterno" :externos="externos.data.value ?? []" />
+
+    <ModalMotivoEstado
+      v-if="porCancelar"
+      :titulo="`Cancelar la búsqueda «${porCancelar.titulo}»`"
+      aviso="Pasará al estado Cancelada; no se eliminan sus candidatos, historial ni asignaciones. El motivo queda en el historial de la búsqueda."
+      confirmar="Cancelar búsqueda"
+      tono="peligro"
+      :guardando="cancelar.isPending.value"
+      @cerrar="porCancelar = null"
+      @confirmar="confirmarCancelacion"
+    />
 
     <Toast position="top-right" :pt="ESTILOS_TOAST" />
   </div>
