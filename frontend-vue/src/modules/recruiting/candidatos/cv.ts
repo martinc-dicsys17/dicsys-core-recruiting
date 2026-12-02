@@ -2,7 +2,7 @@ import type { AvanceLote, BusquedaElegible, ReporteLote, ResultadoArchivoLote } 
 
 /** Reglas de la carga de CV (individual y masiva) y del resumen del lote; las mismas de la pantalla anterior. */
 
-export const MAX_CV_BYTES = 5 * 1024 * 1024
+export const MAX_CV_BYTES = 10 * 1024 * 1024
 export const MAX_LOTE_BYTES = 500 * 1024 * 1024
 export const MAX_CVS_INDIVIDUALES = 100
 
@@ -22,7 +22,7 @@ export function errorArchivoIndividual(archivo: { name: string; size: number }):
   if (!EXTENSIONES_CV.includes(extension(archivo.name))) {
     return 'Formato no admitido. Seleccioná un archivo PDF, DOC o DOCX.'
   }
-  if (archivo.size > MAX_CV_BYTES) return 'El archivo supera el tamaño máximo permitido de 5 MB.'
+  if (archivo.size > MAX_CV_BYTES) return 'El archivo supera el tamaño máximo permitido de 10 MB.'
   return null
 }
 

@@ -528,8 +528,8 @@ async def convertir_cv_word_a_pdf_subido(archivo: UploadFile = File(...)):
     if extension not in EXTENSIONES_WORD:
         raise HTTPException(status_code=400, detail="Solo se admiten archivos .doc y .docx")
     content = await archivo.read()
-    if len(content) > 5 * 1024 * 1024:
-        raise HTTPException(status_code=400, detail="El archivo excede el tamaño máximo permitido de 5 MB.")
+    if len(content) > 10 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="El archivo excede el tamaño máximo permitido de 10 MB.")
     try:
         pdf = await asyncio.to_thread(convertir_word_a_pdf, content, extension)
     except ConversionNoDisponibleError:

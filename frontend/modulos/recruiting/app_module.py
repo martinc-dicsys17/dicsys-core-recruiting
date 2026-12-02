@@ -141,7 +141,7 @@ MENSAJE_ERROR_GENERICO = "No se pudo completar la operación. Intentá nuevament
 EXTENSIONES_CV = (".pdf", ".doc", ".docx")
 EXTENSIONES_COMPRIMIDOS = (".zip", ".rar")
 MAX_CV_BYTES = 2 * 1024 * 1024
-MAX_CV_CARGA_BYTES = 5 * 1024 * 1024
+MAX_CV_CARGA_BYTES = 10 * 1024 * 1024
 MAX_CARGA_MASIVA_BYTES = 500 * 1024 * 1024
 MAX_CVS_INDIVIDUALES = 100
 

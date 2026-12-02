@@ -454,7 +454,7 @@ def test_cargar_cv_valida_extension_y_tamano_antes_de_llamar_al_backend(frontend
     )
     grande = frontend_client.post(
         "/recruiting/candidatos/cargar-cv",
-        data={"archivo": _pdf("cv.pdf", b"0" * (5 * 1024 * 1024 + 1))},
+        data={"archivo": _pdf("cv.pdf", b"0" * (10 * 1024 * 1024 + 1))},
         content_type="multipart/form-data",
     )
 

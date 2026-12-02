@@ -218,7 +218,7 @@ const columnas = [
         <div class="text-xs text-dark-600">
           <span class="font-bold text-primary-600 hover:underline">Hacé click para buscar</span> o arrastrá el CV acá
         </div>
-        <p class="text-[11px] text-dark-400">Archivos PDF, DOC o DOCX (hasta 5 MB)</p>
+        <p class="text-[11px] text-dark-400">Archivos PDF, DOC o DOCX (hasta 10 MB)</p>
       </div>
       <div v-else class="flex items-center justify-between rounded-xl border border-dark-200 bg-white p-3 text-left">
         <div class="flex min-w-0 items-center gap-3">

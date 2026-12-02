@@ -155,13 +155,13 @@ test('categorías de skills: se unen las que difieren en mayúsculas o espacios 
 
 // ---- Carga individual de CV ----
 
-test('carga individual: formato y tamaño (hasta 5 MB)', () => {
+test('carga individual: formato y tamaño (hasta 10 MB)', () => {
   assert.equal(errorArchivoIndividual(archivo('cv.pdf')), null)
   assert.equal(errorArchivoIndividual(archivo('cv.DOCX')), null)
   assert.match(errorArchivoIndividual(archivo('cv.txt')), /Formato no admitido/)
   assert.match(errorArchivoIndividual(archivo('cv')), /Formato no admitido/)
-  assert.match(errorArchivoIndividual(archivo('cv.pdf', 5 * 1024 * 1024 + 1)), /5 MB/)
-  assert.equal(errorArchivoIndividual(archivo('cv.pdf', 5 * 1024 * 1024)), null)
+  assert.match(errorArchivoIndividual(archivo('cv.pdf', 10 * 1024 * 1024 + 1)), /10 MB/)
+  assert.equal(errorArchivoIndividual(archivo('cv.pdf', 10 * 1024 * 1024)), null)
 })
 
 test('email ya registrado: se informa con el email', () => {

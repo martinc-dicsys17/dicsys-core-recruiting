@@ -4165,7 +4165,7 @@ class CandidatoService:
                 nombre_archivo=archivo.filename,
                 content_type=archivo.content_type,
                 usuario=usuario,
-                max_bytes=5 * 1024 * 1024,
+                max_bytes=10 * 1024 * 1024,
                 current_user=current_user,
                 modo_duplicado=modo_duplicado,
                 validar_permiso_existente=validar_permiso_existente,

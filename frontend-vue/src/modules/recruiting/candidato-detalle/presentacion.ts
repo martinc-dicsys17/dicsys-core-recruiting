@@ -200,3 +200,18 @@ export function destinoGrillaTrasBloqueo(volver: unknown, referente: string, ori
   parametros.set('aviso', AVISO_BLACKLIST)
   return `/recruiting/candidatos?${parametros.toString()}`
 }
+
+/** Nombre de archivo del Content-Disposition (`filename*` en UTF-8 o `filename`); null si el encabezado no lo trae. */
+export function nombreDeContentDisposition(encabezado: string | null): string | null {
+  if (!encabezado) return null
+  const extendido = /filename\*\s*=\s*UTF-8''([^;]+)/i.exec(encabezado)
+  if (extendido?.[1]) {
+    try {
+      return decodeURIComponent(extendido[1].trim())
+    } catch {
+      // se prueba con filename
+    }
+  }
+  const simple = /filename\s*=\s*"?([^";]+)"?/i.exec(encabezado)
+  return simple?.[1]?.trim() || null
+}

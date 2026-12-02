@@ -461,8 +461,10 @@ def create_app(config=None, api_request_func=None):
             if request.headers.get("X-Requested-With"):
                 headers["X-Requested-With"] = request.headers["X-Requested-With"]
 
+        # La currícula lee el CV adjunto y un CV escaneado pasa por OCR (hasta 45 s de presupuesto): más margen
+        espera = 120.0 if endpoint.startswith("recruiting/candidatos/") and endpoint.endswith("/curriculum") else 10.0
         try:
-            with httpx.Client(timeout=10.0) as client:
+            with httpx.Client(timeout=espera) as client:
                 if request.method == "GET":
                     response = client.get(url, headers=headers)
                 elif request.method == "POST":
@@ -480,6 +482,8 @@ def create_app(config=None, api_request_func=None):
                 )
                 if "retry-after" in response.headers:  # el 429 del límite de intentos (F07-P07)
                     respuesta.headers["Retry-After"] = response.headers["retry-after"]
+                if "content-disposition" in response.headers:  # el nombre de las descargas (currícula del candidato)
+                    respuesta.headers["Content-Disposition"] = response.headers["content-disposition"]
                 return respuesta
         except Exception as e:
             return {"error": str(e)}, 500

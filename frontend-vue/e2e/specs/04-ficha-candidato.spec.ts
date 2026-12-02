@@ -89,9 +89,10 @@ test.describe('datos mostrados', () => {
     await expect(page.getByTestId('detalle-puesto')).toContainText('Seleccionar puesto...')
     await expect(page.locator('input[placeholder="DD-MM-YYYY"]')).toHaveValue('')
     await expect(page.getByText('Sin archivo cargado')).toBeVisible()
-    await expect(page.getByText('No disponible')).toBeVisible()
+    await expect(page.getByText('No disponible')).toHaveCount(0)
     await expect(page.getByTestId('descargar-cv')).toHaveCount(0)
-    await expect(page.getByText('Vera_Vacia_CV')).toBeVisible()
+    await expect(page.getByText('Vera_Vacia_CV')).toHaveCount(0)
+    await expect(page.getByText('Documento digital adjunto')).toHaveCount(0)
   })
 
   test('estados del encabezado: color según el estado', async ({ page }) => {

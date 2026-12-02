@@ -159,16 +159,16 @@ def _cv_de_bytes(total: int) -> bytes:
 
 
 @pytest.mark.integration
-def test_carga_individual_acepta_cv_de_hasta_5_mb(client, escenario):  # noqa: F811
+def test_carga_individual_acepta_cv_de_hasta_10_mb(client, escenario):  # noqa: F811
     headers, _ = escenario
-    r = _subir(client, headers, _cv_de_bytes(5 * 1024 * 1024), "Laura Gomez.pdf")
+    r = _subir(client, headers, _cv_de_bytes(10 * 1024 * 1024), "Laura Gomez.pdf")
     assert r.status_code == 201, r.text
 
 
 @pytest.mark.integration
-def test_carga_individual_rechaza_cv_mayor_a_5_mb(client, db_session, escenario):  # noqa: F811
+def test_carga_individual_rechaza_cv_mayor_a_10_mb(client, db_session, escenario):  # noqa: F811
     headers, empresa = escenario
-    r = _subir(client, headers, _cv_de_bytes(5 * 1024 * 1024 + 1), "Laura Gomez.pdf")
+    r = _subir(client, headers, _cv_de_bytes(10 * 1024 * 1024 + 1), "Laura Gomez.pdf")
     assert r.status_code == 400
-    assert "5 MB" in r.text
+    assert "10 MB" in r.text
     assert _candidatos(db_session, empresa) == []

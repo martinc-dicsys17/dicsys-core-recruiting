@@ -5,7 +5,7 @@ import { sql } from '../stack'
 
 /**
  * Carga de CV. Criterio legacy (candidatos.html + /recruiting/candidatos/cargar-cv, actualizar-cv y cargar-cv-masivo):
- * individual hasta 5 MB (PDF/DOC/DOCX) que crea el candidato desde el CV; con el email de uno existente y un CV distinto
+ * individual hasta 10 MB (PDF/DOC/DOCX) que crea el candidato desde el CV; con el email de uno existente y un CV distinto
  * compara ambos y permite conservar el actual o actualizar; masiva con ZIP/RAR/archivos sueltos (hasta 100 CVs sueltos y
  * 500 MB), progreso real, cancelación y resumen final por categoría. El parser del backend es local (sin servicios
  * externos).
@@ -26,10 +26,10 @@ test.describe('carga individual', () => {
     await dialogo.getByTestId('cv-individual-input').setInputFiles({ name: 'cv.txt', mimeType: 'text/plain', buffer: Buffer.from('x') })
     await expect(dialogo.getByTestId('error-carga-cv')).toContainText('Formato no admitido. Seleccioná un archivo PDF, DOC o DOCX.')
     await expect(dialogo.getByTestId('procesar-cv-individual')).toBeDisabled()
-    await dialogo.getByTestId('cv-individual-input').setInputFiles({ name: 'grande.pdf', mimeType: 'application/pdf', buffer: Buffer.alloc(5 * 1024 * 1024 + 10, 65) })
-    await expect(dialogo.getByTestId('error-carga-cv')).toContainText('El archivo supera el tamaño máximo permitido de 5 MB.')
-    // 2 MB (válido para la carga individual, que admite hasta 5 MB)
-    await dialogo.getByTestId('cv-individual-input').setInputFiles({ name: 'medio.pdf', mimeType: 'application/pdf', buffer: Buffer.concat([pdf({ nombre: 'Tam', apellido: 'Medio', email: 'tam.medio.e2e@example.com' }), Buffer.alloc(2.5 * 1024 * 1024, 32)]) })
+    await dialogo.getByTestId('cv-individual-input').setInputFiles({ name: 'grande.pdf', mimeType: 'application/pdf', buffer: Buffer.alloc(10 * 1024 * 1024 + 10, 65) })
+    await expect(dialogo.getByTestId('error-carga-cv')).toContainText('El archivo supera el tamaño máximo permitido de 10 MB.')
+    // 7 MB (válido: la carga individual admite hasta 10 MB)
+    await dialogo.getByTestId('cv-individual-input').setInputFiles({ name: 'medio.pdf', mimeType: 'application/pdf', buffer: Buffer.concat([pdf({ nombre: 'Tam', apellido: 'Medio', email: 'tam.medio.e2e@example.com' }), Buffer.alloc(7 * 1024 * 1024, 32)]) })
     await expect(dialogo.getByTestId('error-carga-cv')).toHaveCount(0)
     await expect(dialogo.getByTestId('procesar-cv-individual')).toBeEnabled()
     await dialogo.getByRole('button', { name: 'Cancelar' }).click()

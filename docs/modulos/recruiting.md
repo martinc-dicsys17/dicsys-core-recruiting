@@ -5,7 +5,7 @@ migración) al Core. Las pantallas se migran de a una y cada ítem del menú lle
 existe; los pendientes se ven como «Próx.».
 
 Código: `backend/modules/recruiting/` (`models.py`, `routers.py`, `schemas.py`, `services.py`, más
-`manager_dashboard.py`, `metricas_dashboard.py`, `pipeline_services.py`, `parametros_services.py`, `headline_cv.py`, `pdf_texto_cv.py` y `historial_cargas_services.py`) y
+`manager_dashboard.py`, `metricas_dashboard.py`, `pipeline_services.py`, `parametros_services.py`, `headline_cv.py`, `pdf_texto_cv.py`, `historial_cargas_services.py`, `curriculum_services.py`, `curriculum_cv.py` y `curriculum_pdf.py`) y
 `frontend/modulos/recruiting/`. Permisos: `recruiting` y `recruiting.<ítem>`; cada endpoint exige el de su ítem.
 
 | Ítem | Estado |
@@ -271,6 +271,7 @@ individual (con modal de comparación si el email ya existe con otro CV), carga 
 | `GET /candidatos` | Listado paginado (`pagina`, `por_pagina`) con `busqueda`, `estado`, `fuente`, `seniority`, `ubicacion`, `puesto`, `categorias`, `skills` |
 | `POST /candidatos` | Alta; con el email de uno existente actualiza esa ficha (400 si la cargó otro usuario) |
 | `GET/PUT/DELETE /candidatos/{id}` | Ficha, edición y baja lógica |
+| `GET /candidatos/{id}/curriculum` (`recruiting_candidatos_curriculum`) | Currícula del candidato en PDF, descarga directa (`Curriculum - Nombre Apellido.pdf`). Mismo acceso que la ficha |
 | `POST /candidatos/{id}/cv` | Sube el CV (PDF, DOC o DOCX, hasta 2 MB) |
 | `POST /candidatos/cargar-cv`, `/actualizar-cv` | Carga un CV, extrae los datos y crea (o actualiza) el candidato; 409 con `requiere_comparacion` si el email existe con un CV distinto |
 | `POST /candidatos/cargar-cv-masivo` | Carga masiva sincrónica (API; la pantalla usa la de segundo plano). Siempre 200: un problema del lote llega con `ok` en false y el motivo en `errores` |
@@ -297,6 +298,28 @@ individual (con modal de comparación si el email ya existe con otro CV), carga 
   se guardan en el alta y la edición. Disponibilidad: «Inmediata», «2 semanas», «1 mes» o «A convenir» (422 con otro
   valor); observaciones hasta 2000 caracteres. En la edición un `null` explícito las vacía y si no llegan no cambian.
   Los candidatos anteriores las tienen vacías y la ficha los muestra como «Inmediata» y sin observaciones.
+- **Currícula en PDF** (botón «Generar Currícula» de la ficha, a la izquierda de «Agregar a Blacklist»): la arma el
+  backend con PyMuPDF (`pymupdf.Story`, ya es dependencia; sin librerías nuevas) y se descarga directo. La fuente
+  principal es el **CV adjunto**: se descarga del storage y se extrae su texto con el mismo mecanismo de la carga de CV
+  (`CandidatoService._extraer_texto_de_archivo`: texto digital del PDF en orden de lectura, OCR de las páginas
+  escaneadas, DOCX y DOC). `curriculum_cv.analizar_cv` lo separa en título y presentación (perfil técnico),
+  experiencias (empresa, puesto, período, detalle y tareas; la más reciente primero cuando todas tienen fecha),
+  proyectos, formación (institución, título, período), formación complementaria, idiomas y conocimientos. Reconoce los
+  títulos de sección en castellano e inglés (también en mayúsculas o con letras espaciadas) y las fechas en los formatos
+  habituales; lo que no puede ubicar con seguridad no lo inventa (una experiencia sin fechas va sin encabezado, un puesto
+  que el CV no dice queda vacío). De la ficha salen el contacto, «Ciudad, Provincia» (o el texto libre), LinkedIn, el
+  puesto (título principal del perfil técnico; el título del CV se suma solo si dice algo distinto: no se repiten
+  traducciones, sinónimos ni títulos genéricos como «Software Engineer» frente a «Desarrollador Backend»), el
+  seniority, las skills (agrupadas por la categoría del catálogo) y las
+  habilidades; una tecnología del CV que ya está en la ficha (por nombre o sinónimo del catálogo) no se repite. Sin CV,
+  o si no se puede leer o analizar, sale solo con la ficha. Los valores de relleno («Otros», «No identificada», «-») y
+  las secciones vacías se omiten. **No lleva** DNI, fecha de nacimiento, pretensión salarial, fuente, estado,
+  blacklist, observaciones, modalidad ni identificadores, y el analizador descarta esos renglones del CV (también CUIL,
+  domicilio, estado civil). El texto extraído no se guarda en la base: un caché en memoria por contenido (32 archivos)
+  evita repetir el OCR en pedidos seguidos. El acceso, la empresa activa y la visibilidad son los de la ficha
+  (404/403); un fallo del dibujo responde 500 con un mensaje genérico y queda en el log. Flask pasa el
+  `Content-Disposition` del backend en el proxy `/api/v1` para conservar el nombre del archivo, y para este endpoint
+  espera hasta 120 s (el resto, 10 s) porque un CV escaneado pasa por OCR.
 - **CV**: se guardan en `recruiting/cv/…` del storage; los archivos de un lote se archivan en
   `cv_procesados_ok`, `cv_errores` y `cv_duplicados` (carpeta `CV_STORAGE_DIR`, `/data/cv`, volumen `./data/cv`), y cada carga queda en `recruiting_historial_cargas_cv`.
 

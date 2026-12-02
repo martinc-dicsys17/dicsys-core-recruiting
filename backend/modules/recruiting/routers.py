@@ -26,6 +26,7 @@ from backend.modules.recruiting.backup_schemas import (
     ImportacionEstadoResponse,
 )
 from backend.modules.recruiting.backup_services import BackupRecruitingService
+from backend.modules.recruiting.curriculum_services import CurriculumService, nombre_ascii
 from backend.modules.recruiting.importacion_backup_services import ImportarBackupRecruitingService
 from backend.modules.recruiting.manager_dashboard import ManagerDashboardService
 from backend.modules.recruiting.metricas_dashboard import MetricasDashboardService
@@ -366,6 +367,31 @@ async def obtener_candidato(
     """La ficha de un candidato; 403 si no es de los que el usuario puede ver."""
     candidato = CandidatoService.get_ficha(db, empresa_id, str(candidato_id), current_user=current_user)
     return CandidatoResponse.from_model(candidato)
+
+
+@router.get(
+    "/candidatos/{candidato_id}/curriculum",
+    operation_id="recruiting_candidatos_curriculum",
+    response_class=Response,
+    responses={**responde(403, 404, 500), 200: {"content": {"application/pdf": {}}}},
+    dependencies=[acceso_candidatos],
+)
+async def descargar_curriculum_candidato(
+    candidato_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    empresa_id: uuid.UUID = Depends(get_empresa_activa),
+    current_user: Usuario = Depends(get_current_user),
+):
+    """Currícula en PDF del candidato, armada con los datos de su ficha (descarga directa). Mismo acceso que la ficha."""
+    nombre, contenido = CurriculumService.generar(db, empresa_id, str(candidato_id), current_user)
+    return Response(
+        content=contenido,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f"attachment; filename=\"{nombre_ascii(nombre)}\"; filename*=UTF-8''{quote(nombre)}",
+            "Content-Length": str(len(contenido)),
+        },
+    )
 
 
 @router.put(

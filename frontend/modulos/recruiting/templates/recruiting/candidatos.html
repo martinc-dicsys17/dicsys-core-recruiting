@@ -186,7 +186,7 @@
                             <div class="text-xs text-dark-600">
                                 <span class="font-bold text-primary-600 hover:underline">Hacé click para buscar</span> o arrastrá el CV acá
                             </div>
-                            <p class="text-[11px] text-dark-400">Archivos PDF, DOC o DOCX (hasta 5 MB)</p>
+                            <p class="text-[11px] text-dark-400">Archivos PDF, DOC o DOCX (hasta 10 MB)</p>
                         </div>
                     </template>
 
@@ -980,9 +980,9 @@ function candidatosComponent() {
                 return;
             }
 
-            const maxBytes = 5 * 1024 * 1024;
+            const maxBytes = 10 * 1024 * 1024;
             if (file.size > maxBytes) {
-                this.errorCarga = 'El archivo supera el tamaño máximo permitido de 5 MB.';
+                this.errorCarga = 'El archivo supera el tamaño máximo permitido de 10 MB.';
                 this.quitarArchivoIndividual();
                 return;
             }

@@ -8,6 +8,7 @@ import {
   Edit3,
   ExternalLink,
   FileText,
+  FileUser,
   Loader2,
   ShieldBan,
   User,
@@ -21,6 +22,7 @@ import { destinoVolver } from '../candidato-nuevo/validacion'
 import { urlCv } from '../candidatos/api/candidatos.repository'
 import { useBlacklistCandidato } from './composables/useBlacklistCandidato'
 import { useCandidatoDetalle } from './composables/useCandidatoDetalle'
+import { useCurriculumCandidato } from './composables/useCurriculumCandidato'
 import {
   claseEstado,
   destinoGrillaTrasBloqueo,
@@ -123,6 +125,16 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', alTeclear)
   if (temporizador) clearTimeout(temporizador)
 })
+
+// ---- Generar Currícula: el backend arma el PDF con los datos de la ficha y el navegador lo descarga ----
+const curriculum = useCurriculumCandidato(id)
+function generarCurriculum(): void {
+  if (curriculum.isPending.value) return
+  curriculum.mutate(undefined, {
+    onError: (error) =>
+      mostrarToast('error', error instanceof Error ? error.message : 'No se pudo generar la currícula. Intentá nuevamente'),
+  })
+}
 
 // Evita el doble envío aunque se haga doble clic antes de que la mutación pase a «pendiente» (eso no es sincrónico).
 let enviando = false
@@ -357,6 +369,18 @@ const CONTENEDOR_CHIPS = 'flex flex-wrap gap-1.5 p-2 bg-dark-50 border border-da
 
         <div class="flex items-center gap-2">
           <button
+            type="button"
+            id="btn-generar-curriculum"
+            data-testid="generar-curriculum"
+            :disabled="curriculum.isPending.value"
+            class="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-primary-200 bg-primary-50 px-4 py-2.5 text-sm font-semibold text-primary-700 shadow-soft transition-colors hover:bg-primary-100 disabled:cursor-not-allowed disabled:opacity-60"
+            @click="generarCurriculum"
+          >
+            <Loader2 v-if="curriculum.isPending.value" class="h-4 w-4 animate-spin" />
+            <FileUser v-else class="h-4 w-4" />
+            <span>{{ curriculum.isPending.value ? 'Generando...' : 'Generar Currícula' }}</span>
+          </button>
+          <button
             v-if="enBlacklist"
             type="button"
             id="btn-quitar-blacklist"
@@ -564,19 +588,21 @@ const CONTENEDOR_CHIPS = 'flex flex-wrap gap-1.5 p-2 bg-dark-50 border border-da
               <!-- Curriculum Vitae (CV) -->
               <div class="sm:col-span-2 lg:col-span-3">
                 <label :class="ETIQUETA">Curriculum Vitae (CV)</label>
-                <div class="flex items-center justify-between rounded-2xl border border-dark-200 bg-white p-4 shadow-xs">
+                <div
+                  v-if="datos.cv_url"
+                  class="flex items-center justify-between rounded-2xl border border-dark-200 bg-white p-4 shadow-xs"
+                >
                   <div class="flex min-w-0 items-center gap-3.5">
                     <div class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary-50 text-primary-600">
                       <FileText class="h-5 w-5" />
                     </div>
                     <div class="truncate">
                       <p class="truncate text-xs font-bold text-dark-800">{{ nombreCv(datos) }}</p>
-                      <p class="text-[11px] text-dark-400">{{ datos.cv_url ? 'Documento digital adjunto' : 'Sin archivo cargado' }}</p>
+                      <p class="text-[11px] text-dark-400">Documento digital adjunto</p>
                     </div>
                   </div>
                   <div>
                     <a
-                      v-if="datos.cv_url"
                       :href="urlCv(datos.cv_url)"
                       target="_blank"
                       rel="noopener noreferrer"
@@ -586,9 +612,9 @@ const CONTENEDOR_CHIPS = 'flex flex-wrap gap-1.5 p-2 bg-dark-50 border border-da
                       <Download class="h-4 w-4" />
                       <span>Descargar CV</span>
                     </a>
-                    <span v-else class="text-xs text-dark-400 italic">No disponible</span>
                   </div>
                 </div>
+                <p v-else class="text-sm text-dark-500">Sin archivo cargado</p>
               </div>
             </div>
           </div>
