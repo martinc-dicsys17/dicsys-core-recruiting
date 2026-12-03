@@ -5,7 +5,7 @@ description = "Frontend Flask (HTMX + Alpine) de Dicsys Core"
 requires-python = ">=3.14"
 dependencies = [
     "flask==3.1.3",
-    "httpx==0.28.1",
+    "httpx==0.29.0",
     # Raíces TLS: 2026.10.19 saca la raíz emSign de eMudhra (claves comprometidas, octubre 2026)
     "certifi>=2026.10.19",
     "python-dotenv==1.2.4",
