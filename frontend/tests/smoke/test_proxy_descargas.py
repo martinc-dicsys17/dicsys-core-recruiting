@@ -8,7 +8,7 @@ from app import create_app
 pytestmark = [pytest.mark.frontend]
 
 PDF = b"%PDF-1.7\n%contenido binario \xff\xfe\n"
-DISPOSICION = "attachment; filename=\"Curriculum - Jose Munoz.pdf\"; filename*=UTF-8''Curriculum%20-%20Jos%C3%A9%20Mu%C3%B1oz.pdf"
+DISPOSICION = "attachment; filename=\"curricular_Jose_Munoz.pdf\"; filename*=UTF-8''curricular_Jos%C3%A9_Mu%C3%B1oz.pdf"
 
 
 def test_el_proxy_conserva_el_pdf_y_su_content_disposition(monkeypatch):

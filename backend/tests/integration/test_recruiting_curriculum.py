@@ -135,7 +135,7 @@ def test_descarga_el_pdf_con_el_nombre_del_candidato(client, reclutador, empresa
     assert respuesta.headers["content-type"] == "application/pdf"
     disposicion = respuesta.headers["content-disposition"]
     assert disposicion.startswith("attachment;")
-    assert 'filename="Curriculum - Franco Castro.pdf"' in disposicion
+    assert 'filename="curricular_Franco_Castro.pdf"' in disposicion
     assert respuesta.content.startswith(b"%PDF")
     assert int(respuesta.headers["content-length"]) == len(respuesta.content)
 
@@ -393,14 +393,15 @@ def test_el_nombre_del_archivo_conserva_tildes_en_filename_extendido(client, rec
     guardado = candidato(empresa, nombre="Jose Maria", apellido="Muñoz")
     respuesta = client.get(f"{URL}/{guardado.id}/curriculum", headers=auth_headers(reclutador, empresa))
     disposicion = respuesta.headers["content-disposition"]
-    assert 'filename="Curriculum - Jose Maria Munoz.pdf"' in disposicion
-    assert f"filename*=UTF-8''{quote('Curriculum - Jose Maria Muñoz.pdf')}" in disposicion
+    assert 'filename="curricular_Jose_Maria_Munoz.pdf"' in disposicion
+    assert f"filename*=UTF-8''{quote('curricular_Jose_Maria_Muñoz.pdf')}" in disposicion
 
 
 def test_nombre_archivo_quita_los_caracteres_no_admitidos():
     candidato = Candidato(nombre='Ana/Maria', apellido='Lo:pez "X"?')
-    assert CurriculumService.nombre_archivo(candidato) == "Curriculum - AnaMaria Lopez X.pdf"
-    assert CurriculumService.nombre_archivo(Candidato(nombre="", apellido="")) == "Curriculum - Candidato.pdf"
+    assert CurriculumService.nombre_archivo(candidato) == "curricular_AnaMaria_Lopez_X.pdf"
+    assert CurriculumService.nombre_archivo(Candidato(nombre="", apellido="")) == "curricular_Candidato.pdf"
+    assert CurriculumService.nombre_archivo(Candidato(nombre="Franco  Martin", apellido="Castro")) == "curricular_Franco_Martin_Castro.pdf"
 
 
 # --- Acceso ---------------------------------------------------------------------------------------------------------

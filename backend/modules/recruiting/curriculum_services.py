@@ -322,10 +322,12 @@ class CurriculumService:
 
     @staticmethod
     def nombre_archivo(candidato: Candidato) -> str:
-        """«Curriculum - Nombre Apellido.pdf», sin los caracteres que un sistema de archivos no admite."""
+        """«curricular_Nombre_Apellido.pdf»: espacios como guiones bajos y sin los caracteres que un sistema de archivos
+        no admite."""
         nombre = " ".join(p for p in (_texto(candidato.nombre), _texto(candidato.apellido)) if p)
-        nombre = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "", nombre).strip(" .")
-        return f"Curriculum - {nombre or 'Candidato'}.pdf"
+        nombre = re.sub(r'[\\/:*?"<>|;%\x00-\x1f]', "", nombre)
+        nombre = re.sub(r"\s+", "_", nombre.strip()).strip("_.")
+        return f"curricular_{nombre or 'Candidato'}.pdf"
 
     @staticmethod
     def generar(

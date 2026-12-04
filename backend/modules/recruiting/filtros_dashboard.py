@@ -172,6 +172,20 @@ def clave_area_texto(texto: str) -> str:
     return " ".join(texto.split()).lower().translate(str.maketrans("áéíóúü", "aeiouu"))
 
 
+# Niveles que el formulario de búsquedas guarda con otro nombre que el catálogo (recruiting_niveles_seniority): son el
+# mismo nivel y el filtro tiene que juntarlos («Semi Sr» lo escribe el formulario; «Semi Senior» es del catálogo).
+EQUIVALENCIAS_SENIORITY = (("semi senior", "semi sr"),)
+
+
+def variantes_seniority(seniority: str) -> list[str]:
+    """El nivel pedido y sus otras escrituras, en minúsculas y sin espacios de más."""
+    clave = " ".join(seniority.split()).lower()
+    for grupo in EQUIVALENCIAS_SENIORITY:
+        if clave in grupo:
+            return list(grupo)
+    return [clave]
+
+
 def condiciones_busqueda(area: str | None, seniority: str | None) -> list:
     """Condiciones sobre Solicitud de los filtros de área y seniority (los dos son texto en la búsqueda)."""
     condiciones = []
@@ -179,5 +193,5 @@ def condiciones_busqueda(area: str | None, seniority: str | None) -> list:
         condiciones.append(clave_area(Solicitud.area) == clave_area(literal(area)))
     if seniority:
         # La búsqueda guarda el nombre del nivel del catálogo (recruiting_niveles_seniority), sin clave foránea
-        condiciones.append(func.lower(func.trim(Solicitud.seniority)) == seniority.lower())
+        condiciones.append(func.lower(func.trim(Solicitud.seniority)).in_(variantes_seniority(seniority)))
     return condiciones

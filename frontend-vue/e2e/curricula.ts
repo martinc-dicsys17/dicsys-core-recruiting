@@ -31,7 +31,9 @@ export async function subirCv(page: Page, archivo: string, lineas: string[], ema
 }
 
 /** Genera la currícula desde la ficha, la analiza y adjunta las imágenes de cada página al informe. */
-export async function generar(page: Page, id: string, nombreArchivo: string, info: TestInfo): Promise<PdfAnalizado> {
+export async function generar(page: Page, id: string, nombreParaPersona: string, info: TestInfo): Promise<PdfAnalizado> {
+  // Los specs indican «Curriculum - Nombre Apellido.pdf»; el archivo descargado es «curricular_Nombre_Apellido.pdf»
+  const nombreArchivo = nombreParaPersona.replace(/^Curriculum - /, 'curricular_').replace(/ /g, '_')
   await page.goto(`/recruiting/candidatos/${id}`)
   await expect(page.getByTestId('detalle-nombre')).toBeVisible()
   const descarga = page.waitForEvent('download')

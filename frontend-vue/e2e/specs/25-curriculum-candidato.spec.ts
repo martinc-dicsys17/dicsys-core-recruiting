@@ -39,7 +39,7 @@ test.describe('Generar Currícula', () => {
     const descarga = page.waitForEvent('download')
     await page.getByTestId('generar-curriculum').click()
     const archivo = await descarga
-    expect(archivo.suggestedFilename()).toBe('Curriculum - Camila Completa.pdf')
+    expect(archivo.suggestedFilename()).toBe('curricular_Camila_Completa.pdf')
     const ruta = path.join(import.meta.dirname, '..', '.salida', 'curriculum-camila-completa.pdf')
     await archivo.saveAs(ruta)
     const bytes = readFileSync(ruta)

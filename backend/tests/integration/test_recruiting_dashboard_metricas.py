@@ -679,6 +679,20 @@ def test_los_filtros_de_periodo_area_y_seniority_se_combinan(db_session, empresa
     assert filtros.area == "Administracion"
 
 
+def test_el_filtro_de_seniority_junta_semi_sr_del_formulario_con_semi_senior_del_catalogo(db_session, empresa, admin, datos):
+    # El formulario de búsquedas guarda «Semi Sr»; el catálogo (y la API) dicen «Semi Senior»: es el mismo nivel
+    for seniority in ("Semi Sr", " semi senior ", "Semi Senior", "Senior"):
+        busqueda = datos.busqueda(seniority=seniority, abierta=date(2026, 11, 2))
+        datos.ingreso(busqueda, NOVIEMBRE + timedelta(days=3))
+
+    def abiertas(seniority):
+        return _metricas(db_session, empresa, admin, periodo="2026-11", seniority=seniority).cancelacion.busquedas_abiertas
+
+    assert abiertas("Semi Senior") == 3
+    assert abiertas("Senior") == 1
+    assert abiertas(None) == 4
+
+
 def test_las_opciones_salen_de_los_datos(db_session, empresa, admin, datos, data_factory, catalogo_seniority):
     datos.busqueda(area="Operaciones / IT", seniority="Senior")
     datos.busqueda(area="Operaciones / IT", seniority="Junior", abierta=date(2024, 5, 1))
