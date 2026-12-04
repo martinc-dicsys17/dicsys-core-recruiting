@@ -598,6 +598,16 @@ def candidato_cargar_masivo_cv_cancelar(lote_id):
     return _responder_lote(data, status)
 
 
+# TEMPORAL: prueba del envío de mails (botón «Enviar mail» de Candidatos); se quita cuando quede verificado.
+@recruiting_bp.route("/test-mail", methods=["POST"])
+@require_permiso("recruiting.candidatos")
+def test_mail():
+    data, status = get_api_request_func()("POST", "/recruiting/test-mail", token=session.get("token"))
+    if status == 200 and isinstance(data, dict):
+        return jsonify(data), 200
+    return jsonify({"error": _detalle_de_error(data, "No se pudo enviar el mail de ejemplo")}), status or 500
+
+
 # === BÚSQUEDAS (oportunidades) ===
 # Todas las rutas exigen 'recruiting.oportunidades'; el backend valida el acceso de verdad en cada llamada y esta capa
 # solo orienta la interfaz. El cambio de etapa, el kanban y «agregar candidato» desde el Pipeline se migran con

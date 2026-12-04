@@ -16,6 +16,8 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
+from backend.core.config import settings
+from backend.core.email import email_service
 from backend.core.errores import responde
 from backend.core.paginacion import MAXIMO, POR_PAGINA, paginar
 from backend.database import get_db
@@ -27,6 +29,7 @@ from backend.modules.recruiting.backup_schemas import (
 )
 from backend.modules.recruiting.backup_services import BackupRecruitingService
 from backend.modules.recruiting.curriculum_services import CurriculumService, nombre_ascii
+from backend.modules.recruiting.emails import ASUNTO_ENTREVISTA_RRHH, entrevista_rrhh
 from backend.modules.recruiting.importacion_backup_services import ImportarBackupRecruitingService
 from backend.modules.recruiting.manager_dashboard import ManagerDashboardService
 from backend.modules.recruiting.metricas_dashboard import MetricasDashboardService
@@ -165,6 +168,33 @@ logger = logging.getLogger(__name__)
 def _email_usuario(usuario: Usuario) -> Optional[str]:
     """Email de quien opera, para la auditoría (updated_by) de lo que guarda el servicio."""
     return getattr(usuario, "email", None)
+
+
+# TEMPORAL: prueba del envío de mails (mail de Entrevista RRHH con datos de ejemplo); se quita cuando quede verificado.
+@router.post(
+    "/test-mail",
+    response_model=MensajeResponse,
+    operation_id="recruiting_test_mail",
+    responses=responde(400, 500),
+    dependencies=[Depends(require_submodulo("recruiting", "candidatos"))],
+)
+def enviar_mail_de_ejemplo(current_user: Usuario = Depends(get_current_user)):
+    """Manda a MAIL_DESTINATARIO_PRUEBA el mail de cambio de etapa a Entrevista RRHH con datos de ejemplo. Es `def` y no
+    `async def`: el envío SMTP bloquea unos segundos y así corre en el pool de hilos, sin frenar al resto de la API."""
+    destinatario = (settings.mail_destinatario_prueba or "").strip()
+    if not destinatario:
+        raise HTTPException(status_code=400, detail="MAIL_DESTINATARIO_PRUEBA no está configurada.")
+    try:
+        email_service.send(
+            to=destinatario,
+            subject=ASUNTO_ENTREVISTA_RRHH,
+            html=entrevista_rrhh("Juan Pérez", "Desarrollador .NET Senior", email_original="juan.perez@example.com"),
+        )
+    except Exception as e:
+        detalle = e.detail if isinstance(e, HTTPException) else str(e)
+        logger.error(f"Error en el mail de ejemplo de Recruiting: {detalle}", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"No se pudo enviar el mail de ejemplo: {detalle}")
+    return MensajeResponse(message=f"Mail de ejemplo enviado a {destinatario}")
 
 
 @router.get(

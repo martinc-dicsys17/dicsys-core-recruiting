@@ -103,10 +103,10 @@ async def lifespan(app: FastAPI):
 
     # Inicializar servicio de email
     init_email_service()
-    if settings.sendgrid_api_key:
-        print("📧 Servicio de email configurado con SendGrid")
+    if settings.smtp_user and settings.smtp_password:
+        print("📧 Servicio de email configurado por SMTP")
     else:
-        print("⚠️ SENDGRID_API_KEY no configurada - emails deshabilitados")
+        print("⚠️ SMTP_USER o SMTP_PASSWORD no configurados - emails deshabilitados")
 
     # Inicializar servicio de Webex
     init_webex_service()

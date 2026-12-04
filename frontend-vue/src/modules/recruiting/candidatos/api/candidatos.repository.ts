@@ -153,6 +153,15 @@ export const candidatosRepository = {
     })
     if (!respuesta.ok) throw new ErrorApi('No se pudo cancelar la carga. Intentá nuevamente.', respuesta.status)
   },
+
+  /** TEMPORAL: prueba del envío de mails (ruta de Flask). */
+  async enviarMailDePrueba(): Promise<string> {
+    const respuesta = await enviar(`${FLASK}/test-mail`, { method: 'POST' })
+    const datos = await leerJson(respuesta)
+    if (!respuesta.ok) throw new ErrorApi(mensajeDe(datos, 'No se pudo enviar el mail de ejemplo.'), respuesta.status)
+    const mensaje = (datos as { message?: unknown } | null)?.message
+    return typeof mensaje === 'string' ? mensaje : 'Mail de ejemplo enviado.'
+  },
 }
 
 /** Descarga o vista previa de un CV guardado (ruta de Flask). */

@@ -77,9 +77,14 @@ class Settings(BaseSettings):
     docs_url: str = "/docs"
     redoc_url: str = "/redoc"
 
-    # Email (SendGrid)
-    sendgrid_api_key: str = ""
+    # Email por SMTP (Google Workspace: smtp.gmail.com, puerto 587, STARTTLS)
+    smtp_host: str = "smtp.gmail.com"
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: str = ""
     email_from: str = "noreply@example.com"
+    # Si tiene valor, los mails a candidatos van a esta casilla en lugar de a la del candidato (pruebas); vacía = real
+    mail_destinatario_prueba: str = ""
 
     # Storage
     storage_local_path: str = "/data/files"
