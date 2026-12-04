@@ -18,7 +18,7 @@ import { useIncorporacion } from './composables/useIncorporacion'
 import { ofertasDe, useOfertas } from './composables/useOfertas'
 import { usePermisosPipeline } from './composables/usePermisosPipeline'
 import { useCambiarEtapa, usePipelineBusqueda, type VariablesCambio } from './composables/usePipelineBusqueda'
-import { estadoAlAvanzar, filtrarPorEtapa, normalizarEtapaNombre, obtenerSiguienteEtapa } from './etapas'
+import { estadoAlAvanzar, ETAPAS_TODAS, filtrarPorEtapa, normalizarEtapaNombre, obtenerSiguienteEtapa } from './etapas'
 import { cambioAvance, cambioDescarte, cambioReingreso, idCandidato } from './movimientos'
 import { alcanceDesdeQuery, ERROR_PIPELINE, RUTA_GESTION, searchSinFiltroDeEtapa, volverA } from './presentacion'
 import type { CandidatoPipeline, DatosAvance, TipoToast } from './types'
@@ -26,7 +26,7 @@ import type { CandidatoPipeline, DatosAvance, TipoToast } from './types'
 /**
  * Pipeline de una búsqueda: sus candidatos por etapa, con mover de etapa (y adjunto), descartar y reingresar. Los
  * parámetros de la URL son los de la pantalla anterior (`alcance_candidatos`; `etapas` y `columna` llegan desde la
- * vista global y, como antes, el filtro arranca siempre en «Todas»).
+ * vista global o desde el chip de etapa del detalle de búsqueda; el filtro arranca en «Todas» si no vienen).
  */
 const ruta = useRoute()
 const id = computed(() => String(ruta.params.id))
@@ -78,7 +78,16 @@ watch(
 )
 
 // ---- Filtro por etapa: siempre arranca en «Todas» (también al cambiar el filtro de candidatos) ----
-const etapaFiltro = ref('Todas')
+// Si la URL trae `etapas` con una sola etapa conocida (`columna` es solo su nombre de columna), arranca filtrado en
+// ella; con varias etapas (columna de la vista global) o sin el parámetro, arranca en «Todas».
+function etapaInicial(): string {
+  const valor = Array.isArray(ruta.query.etapas) ? ruta.query.etapas[0] : ruta.query.etapas
+  const etapas = String(valor ?? '').split(',').map((e) => e.trim()).filter(Boolean)
+  if (etapas.length !== 1) return 'Todas'
+  const etapa = normalizarEtapaNombre(etapas[0])
+  return (ETAPAS_TODAS as readonly string[]).includes(etapa) ? etapa : 'Todas'
+}
+const etapaFiltro = ref(etapaInicial())
 watch(alcance, () => (etapaFiltro.value = 'Todas'))
 const filtrados = computed(() => filtrarPorEtapa(lista.value, etapaFiltro.value))
 

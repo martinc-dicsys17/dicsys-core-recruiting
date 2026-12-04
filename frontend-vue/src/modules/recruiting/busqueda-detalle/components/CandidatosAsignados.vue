@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { Eye, FileUp, Mail, Phone, Plus, Users } from '@lucide/vue'
 import { computed, ref } from 'vue'
+import { RouterLink } from 'vue-router'
 
 import { claseEtapa, formatearFecha, iniciales } from '../presentacion'
 import type { CandidatoAsignado } from '../types'
@@ -25,6 +26,13 @@ const enlaceNuevo = computed(
 const enlaceFicha = (c: CandidatoAsignado) => `/recruiting/candidatos/${c.candidato_id || c.id}?volver=${volver.value}`
 const nombreDe = (c: CandidatoAsignado) => c.nombre || `${c.nombre_pila || ''} ${c.apellido || ''}`
 const etapaDe = (c: CandidatoAsignado) => c.etapa_actual || c.etapa || 'Postulado'
+
+/** Pipeline de esta búsqueda filtrado en la etapa del candidato (mismos parámetros que arma la vista global). */
+const destinoEtapa = (c: CandidatoAsignado) => ({
+  name: 'recruiting-pipeline-busqueda',
+  params: { id: props.busquedaId },
+  query: { etapas: etapaDe(c), columna: etapaDe(c) },
+})
 
 function alElegirArchivo(evento: Event): void {
   const entrada = evento.target as HTMLInputElement
@@ -118,9 +126,15 @@ function alElegirArchivo(evento: Event): void {
               </div>
             </td>
             <td class="px-4 py-3.5">
-              <span class="px-2.5 py-1 text-xs font-semibold rounded-lg border inline-flex items-center gap-1.5" :class="claseEtapa(etapaDe(c))">
+              <RouterLink
+                :to="destinoEtapa(c)"
+                :title="`Ver ${etapaDe(c)} en el Pipeline`"
+                data-testid="chip-etapa-pipeline"
+                class="px-2.5 py-1 text-xs font-semibold rounded-lg border inline-flex items-center gap-1.5 cursor-pointer hover:brightness-95 hover:shadow-sm transition"
+                :class="claseEtapa(etapaDe(c))"
+              >
                 {{ etapaDe(c) }}
-              </span>
+              </RouterLink>
               <p v-if="c.fecha_incorporacion" class="mt-1 text-[11px] font-semibold text-emerald-700" data-testid="asignado-incorporado">
                 Incorporado el {{ formatearFecha(c.fecha_incorporacion) }}
               </p>
