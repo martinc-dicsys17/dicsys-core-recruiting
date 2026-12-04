@@ -11,6 +11,7 @@ export interface RegistroAbm {
   nombre?: string
   motivo?: string
   categoria?: string | null
+  email?: string | null
   activo?: boolean
   provincia_id?: number
   ciudad_id?: number
@@ -34,7 +35,7 @@ export interface Ciudad {
 export interface CampoAbm {
   clave: string
   etiqueta: string
-  tipo?: 'texto' | 'select'
+  tipo?: 'texto' | 'select' | 'email'
   requerido?: boolean
   maxlength?: number
   placeholder?: string
@@ -47,7 +48,8 @@ export interface ColumnaAbm {
   etiqueta: string
   tipo?: 'texto' | 'chip' | 'estado' | 'contador'
   alineacion?: 'izquierda' | 'centro' | 'derecha'
-  /** Texto cuando el chip viene vacío (por defecto «Sin categoría», en itálica; Ciudades usa «—»). */
+  /** Texto cuando el chip viene vacío (por defecto «Sin categoría», en itálica; Ciudades usa «—»). En una columna de
+   *  texto es lo que se muestra si no hay valor (Líderes usa «—» para el email). */
   vacio?: string
 }
 

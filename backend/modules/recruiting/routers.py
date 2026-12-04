@@ -101,6 +101,9 @@ from backend.modules.recruiting.schemas import (
     HistorialCargaCVDetalle,
     HistorialCargaCVItem,
     HistorialCargaCVPagina,
+    LiderCreate,
+    LiderResponse,
+    LiderUpdate,
     LimpiarBDRequest,
     LimpiarBDResponse,
     MensajeResponse,
@@ -1970,7 +1973,7 @@ _registrar_abm("skills", SkillsAbm, DetalleCatalogoCreate, DetalleCatalogoUpdate
 _registrar_abm(
     "habilidades", HabilidadesAbm, DetalleCatalogoCreate, DetalleCatalogoUpdate, SkillCatalogoResponse, uuid.UUID
 )
-_registrar_abm("lideres", LideresAbm, NombreCatalogoCreate, NombreCatalogoUpdate, PersonaCatalogoResponse, uuid.UUID)
+_registrar_abm("lideres", LideresAbm, LiderCreate, LiderUpdate, LiderResponse, uuid.UUID)
 _registrar_abm(
     "reclutadores", ReclutadoresAbm, NombreCatalogoCreate, NombreCatalogoUpdate, PersonaCatalogoResponse, uuid.UUID
 )

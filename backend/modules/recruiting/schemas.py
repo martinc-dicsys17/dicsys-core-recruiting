@@ -1627,6 +1627,54 @@ class NombreCatalogoUpdate(BaseModel):
     limpiar_nombre = field_validator("nombre")(lambda cls, v: _texto_sin_espacios_dobles(v))
 
 
+def _email_de_lider(valor):
+    """Sin espacios y en minúsculas; vacío = sin email. El formato lo valida EmailStr a continuación."""
+    if valor is None:
+        return None
+    if not isinstance(valor, str):
+        return valor
+    limpio = valor.strip().lower()
+    return limpio or None
+
+
+class LiderCreate(BaseModel):
+    """Alta de un líder / hiring manager: nombre, email opcional y estado."""
+
+    nombre: str = Field(..., min_length=1, max_length=150)
+    email: Optional[EmailStr] = Field(None, max_length=255)
+    activo: bool = True
+
+    limpiar_nombre = field_validator("nombre")(lambda cls, v: _texto_sin_espacios_dobles(v))
+    limpiar_email = field_validator("email", mode="before")(lambda cls, v: _email_de_lider(v))
+
+
+class LiderUpdate(BaseModel):
+    """Edición, activación o desactivación de un líder. Un email enviado vacío o nulo lo borra; si no se envía, se conserva."""
+
+    nombre: Optional[str] = Field(None, min_length=1, max_length=150)
+    email: Optional[EmailStr] = Field(None, max_length=255)
+    activo: Optional[bool] = None
+
+    limpiar_nombre = field_validator("nombre")(lambda cls, v: _texto_sin_espacios_dobles(v))
+    limpiar_email = field_validator("email", mode="before")(lambda cls, v: _email_de_lider(v))
+
+
+class LiderResponse(BaseModel):
+    """Un líder del catálogo de Parámetros."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    nombre: str
+    email: Optional[str] = None
+    activo: bool = True
+
+    @field_validator("id", mode="before")
+    @classmethod
+    def id_a_texto(cls, v):
+        return str(v)
+
+
 class PerfilPuestoResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

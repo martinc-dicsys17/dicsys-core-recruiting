@@ -156,6 +156,12 @@ function abrirEditar(registro: RegistroAbm): void {
   enfocarPrimerCampo()
 }
 
+/** Un email vacío es válido (el campo es opcional); si hay texto, tiene que parecer una dirección. */
+function formatoEmailValido(valor: string): boolean {
+  const limpio = valor.trim()
+  return limpio === '' || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(limpio)
+}
+
 /** Escape, el fondo y la X cierran siempre, aun guardando (como antes); el botón Cancelar se deshabilita al guardar. */
 function cerrarModal(): void {
   modalAbierto.value = false
@@ -175,6 +181,14 @@ async function guardar(): Promise<void> {
   )
   if (faltaSeleccion) {
     errorForm.value = props.config.errorRequeridoSelect ?? props.config.errorRequerido
+    return
+  }
+
+  const emailInvalido = props.config.campos.some(
+    (campo) => campo.tipo === 'email' && !formatoEmailValido(String(formulario.value[campo.clave] ?? '')),
+  )
+  if (emailInvalido) {
+    errorForm.value = 'El email no tiene un formato válido.'
     return
   }
 
@@ -376,7 +390,7 @@ async function darDeBaja(registro: RegistroAbm): Promise<void> {
                   {{ numeroDe(registro, columna.clave) }}
                 </template>
 
-                <template v-else>{{ textoDe(registro, columna.clave) }}</template>
+                <template v-else>{{ textoDe(registro, columna.clave) || columna.vacio || '' }}</template>
               </td>
 
               <td class="space-x-1.5 px-6 py-3.5 text-right whitespace-nowrap">
@@ -492,6 +506,7 @@ async function darDeBaja(registro: RegistroAbm): Promise<void> {
               <input
                 v-model="formulario[campo.clave]"
                 type="text"
+                :inputmode="campo.tipo === 'email' ? 'email' : undefined"
                 :required="campo.requerido"
                 :maxlength="campo.maxlength"
                 :placeholder="campo.placeholder"

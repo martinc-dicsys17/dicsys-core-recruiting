@@ -22,6 +22,7 @@ const config = {
   vacioConFiltro: 'Probá con otro término de búsqueda.',
   columnas: [
     { clave: 'nombre', etiqueta: 'Nombre' },
+    { clave: 'email', etiqueta: 'Email', vacio: '—' },
     { clave: 'activo', etiqueta: 'Estado', tipo: 'estado', alineacion: 'centro' },
   ],
   campos: [
@@ -32,6 +33,14 @@ const config = {
       maxlength: 150,
       placeholder: 'Ej: Maria Jose Padin',
       ayuda: 'No se permiten nombres duplicados. Renombrar no modifica las búsquedas ya creadas.',
+    },
+    {
+      clave: 'email',
+      etiqueta: 'Email',
+      tipo: 'email',
+      maxlength: 255,
+      placeholder: 'Ej: maria.padin@dicsys.ai',
+      ayuda: 'Opcional.',
     },
   ],
   baja: 'logica',

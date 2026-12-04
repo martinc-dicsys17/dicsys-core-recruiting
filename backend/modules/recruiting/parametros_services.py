@@ -111,11 +111,20 @@ class CatalogoNombreService:
     """ABM de un catálogo de nombres únicos (sin distinguir mayúsculas) con baja lógica. Se instancia por modelo para no
     repetir la lógica; `con_detalle` agrega categoría y sinónimos (skills y habilidades)."""
 
-    def __init__(self, modelo, etiqueta: str, articulo: str = "un", con_detalle: bool = False, columna_id: str = "id"):
+    def __init__(
+        self,
+        modelo,
+        etiqueta: str,
+        articulo: str = "un",
+        con_detalle: bool = False,
+        columna_id: str = "id",
+        con_email: bool = False,
+    ):
         self.modelo = modelo
         self.etiqueta = etiqueta
         self.articulo = articulo
         self.con_detalle = con_detalle
+        self.con_email = con_email
         self.columna_id = columna_id
 
     def _id(self, fila):
@@ -162,6 +171,8 @@ class CatalogoNombreService:
         if self.con_detalle:
             campos["categoria"] = (datos.categoria or "").strip() or None
             campos["sinonimos"] = list(datos.sinonimos or [])
+        if self.con_email:
+            campos["email"] = datos.email
         fila = self.modelo(**campos)
         db.add(fila)
         return self._guardar(db, fila)
@@ -180,6 +191,8 @@ class CatalogoNombreService:
                 fila.categoria = datos.categoria.strip() or None
             if datos.sinonimos is not None:
                 fila.sinonimos = list(datos.sinonimos)
+        if self.con_email and "email" in datos.model_fields_set:
+            fila.email = datos.email
         if datos.activo is not None:
             fila.activo = bool(datos.activo)
         return self._guardar(db, fila)
@@ -193,7 +206,7 @@ class CatalogoNombreService:
 
 SkillsAbm = CatalogoNombreService(RecruitingSkill, "skill", con_detalle=True)
 HabilidadesAbm = CatalogoNombreService(RecruitingHabilidad, "habilidad", articulo="una", con_detalle=True)
-LideresAbm = CatalogoNombreService(RecruitingLider, "líder")
+LideresAbm = CatalogoNombreService(RecruitingLider, "líder", con_email=True)
 ReclutadoresAbm = CatalogoNombreService(RecruitingReclutador, "reclutador")
 PerfilesPuestoAbm = CatalogoNombreService(RecruitingPerfilPuesto, "perfil profesional")
 
