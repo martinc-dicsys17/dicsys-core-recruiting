@@ -114,37 +114,27 @@ const iguales = (a: string, b: string): boolean => String(a).toLowerCase() === S
 /** Porcentaje de coincidencia de un candidato sugerido (el backend manda los dos nombres del mismo valor). */
 export const porcentajeMatch = (c: CandidatoSugerido): number => c.match_porcentaje ?? c.porcentaje_match ?? 0
 
-/** Desglose ponderado de Smart Matching: 70% Skills/Habilidades + 30% Seniority. */
+/** Desglose de Smart Matching: el porcentaje es solo (skills coincidentes / skills requeridas) × 100; el seniority se muestra como dato. */
 export function desgloseMatch(op: Oportunidad, c: CandidatoSugerido): DesgloseMatch {
   const reqSkills = op.skills ?? []
-  const reqHabs = op.habilidades ?? []
   const coincSkills = c.skills_coincidentes ?? []
-  const coincHabs = c.habilidades_coincidentes ?? []
-  const totReq = reqSkills.length + reqHabs.length
-  const totCoinc = coincSkills.length + coincHabs.length
+  const totReq = reqSkills.length
+  const totCoinc = coincSkills.length
   const senRequerido = String(op.seniority || 'Senior').trim()
   const senCandidato = String(c.seniority || 'Senior').trim()
   const senCoincide = iguales(senRequerido, senCandidato)
-  const pctSkills = totReq > 0 ? Math.round((totCoinc / totReq) * 100) : 100
-  const aporteSkills = Math.round(pctSkills * 0.7)
-  const aporteSeniority = senCoincide ? 30 : 0
+  const pctSkills = totReq > 0 ? Math.round((totCoinc / totReq) * 100) : 0
   return {
     nombre: c.nombre_completo || c.nombre || 'Candidato',
     senRequerido,
     senCandidato,
     senCoincide,
-    aporteSkills,
-    aporteSeniority,
-    porcentaje: c.match_porcentaje ?? c.porcentaje_match ?? aporteSkills + aporteSeniority,
+    porcentaje: c.match_porcentaje ?? c.porcentaje_match ?? pctSkills,
     totReq,
     totCoinc,
     reqSkills,
     coincSkills,
     faltSkills: reqSkills.filter((s) => !coincSkills.some((cs) => iguales(cs, s))),
-    reqHabs,
-    coincHabs,
-    faltHabs: reqHabs.filter((h) => !coincHabs.some((ch) => iguales(ch, h))),
-    aplicaHabs: reqHabs.length > 0 || coincHabs.length > 0,
   }
 }
 
@@ -153,21 +143,14 @@ export function tooltipMatch(op: Oportunidad, c: CandidatoSugerido): string {
   const d = desgloseMatch(op, c)
   const pct = c.match_porcentaje ?? c.porcentaje_match ?? (d.totReq > 0 ? Math.round((d.totCoinc / d.totReq) * 100) : 0)
   const lista = (l: string[]) => l.join(', ') || 'Ninguna'
-  let txt =
+  return (
     'DETALLE SMART MATCHING\n' +
     '━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n' +
     `• Skills requeridas (${d.reqSkills.length}): ${lista(d.reqSkills)}\n` +
     `• Skills coincidentes (${d.coincSkills.length}): ${lista(d.coincSkills)}\n` +
-    `• Skills faltantes (${d.faltSkills.length}): ${lista(d.faltSkills)}\n`
-  if (d.aplicaHabs) {
-    txt +=
-      `• Habilidades requeridas (${d.reqHabs.length}): ${lista(d.reqHabs)}\n` +
-      `• Habilidades coincidentes (${d.coincHabs.length}): ${lista(d.coincHabs)}\n` +
-      `• Habilidades faltantes (${d.faltHabs.length}): ${lista(d.faltHabs)}\n`
-  }
-  txt +=
+    `• Skills faltantes (${d.faltSkills.length}): ${lista(d.faltSkills)}\n` +
     '━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n' +
     `• Fórmula: (${d.totCoinc} coincidentes / ${d.totReq} requeridas) × 100\n` +
     `• Resultado final: ${pct}% match`
-  return txt
+  )
 }

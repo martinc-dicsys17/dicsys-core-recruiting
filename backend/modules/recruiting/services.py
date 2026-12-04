@@ -5884,16 +5884,18 @@ class OportunidadService:
 # ---------------------------------------------------------------------------
 
 
-def _coincidencias(requeridos: List[str], del_candidato: List[str]) -> List[str]:
-    """Del candidato, lo que coincide (igual o contenido, sin distinguir mayúsculas) con cada requerido."""
-    por_clave = {s.lower(): s for s in del_candidato}
-    encontradas = []
-    for requerido in (r.lower() for r in requeridos):
-        for clave, original in por_clave.items():
-            if requerido == clave or requerido in clave or clave in requerido:
-                encontradas.append(original)
-                break
-    return encontradas
+def normalizar_skill(texto: Any) -> str:
+    """Clave de comparación de una skill: sin espacios de los extremos, espacios internos colapsados y en minúsculas."""
+    return " ".join(str(texto).split()).lower()
+
+
+def skills_coincidentes(requeridas: List[str], del_candidato: List[str]) -> List[str]:
+    """Skills del candidato (con su texto original) que son iguales a alguna requerida, comparadas con
+    `normalizar_skill`: igualdad exacta, sin coincidencias parciales («Java» no coincide con «JavaScript»). Una por
+    cada requerida. Única regla de Smart Matching: la usan los candidatos sugeridos de una búsqueda y las búsquedas
+    elegibles de un candidato."""
+    por_clave = {normalizar_skill(s): s for s in del_candidato if normalizar_skill(s)}
+    return [por_clave[clave] for clave in (normalizar_skill(r) for r in requeridas) if clave in por_clave]
 
 
 class CandidatosDeBusquedaService:
@@ -6005,13 +6007,17 @@ class CandidatosDeBusquedaService:
         limite: int = 15,
         current_user: Optional[Usuario] = None,
     ) -> List[Dict[str, Any]]:
-        """Smart Matching: candidatos activos que el usuario ve y que comparten skills o habilidades con la búsqueda
+        """Smart Matching: candidatos activos que el usuario ve y que comparten skills técnicas con la búsqueda
         (nombre, apellido, código o email opcionales), sin los ya asignados ni los que están en Blacklist; el de mayor
-        coincidencia primero."""
+        coincidencia primero. Solo cuentan las «Skills / Tecnologías requeridas» de la búsqueda: las habilidades
+        blandas y las skills deseadas no entran, y una búsqueda sin skills no sugiere a nadie."""
         OportunidadService.exigir_no_externo(
             db, empresa_id, current_user, "Los usuarios del grupo EXTERNOS no tienen acceso a Smart Matching"
         )
         solicitud = OportunidadService.get_by_id(db, empresa_id, oportunidad_id, current_user=current_user)
+        skills_busqueda = lista_de_textos(solicitud.skills)
+        if not skills_busqueda:
+            return []
 
         asignados = {
             fila[0]
@@ -6029,9 +6035,6 @@ class CandidatosDeBusquedaService:
                 GestionBusqueda.deleted_at.is_(None),
             )
         }
-
-        skills_busqueda = lista_de_textos(solicitud.skills)
-        habilidades_busqueda = lista_de_textos(solicitud.habilidades)
 
         # Sin bajas lógicas ni candidatos en Blacklist: el filtro va antes del límite de 100, no después
         query = db.query(Candidato).filter(
@@ -6060,14 +6063,10 @@ class CandidatosDeBusquedaService:
             if candidato.id in asignados:
                 continue
             skills = lista_de_textos(candidato.skills)
-            habilidades = lista_de_textos(getattr(candidato, "habilidades", None))
-            skills_ok = _coincidencias(skills_busqueda, skills)
-            habilidades_ok = _coincidencias(habilidades_busqueda, habilidades)
-            requeridos = len(skills_busqueda) + len(habilidades_busqueda)
-            coincidentes = len(skills_ok) + len(habilidades_ok)
-            if requeridos and not coincidentes:
+            skills_ok = skills_coincidentes(skills_busqueda, skills)
+            if not skills_ok:
                 continue
-            porcentaje = int(coincidentes / requeridos * 100) if requeridos else 100
+            porcentaje = int(len(skills_ok) / len(skills_busqueda) * 100)
             seniority = candidato.seniority or "Senior"
             resultados.append(
                 {
@@ -6080,9 +6079,10 @@ class CandidatosDeBusquedaService:
                     "headline": candidato.headline or f"{seniority} Developer",
                     "seniority": seniority,
                     "skills": skills,
-                    "habilidades": habilidades,
+                    # Las habilidades blandas no participan del match; los campos se conservan en el contrato
+                    "habilidades": [],
                     "skills_coincidentes": skills_ok,
-                    "habilidades_coincidentes": habilidades_ok,
+                    "habilidades_coincidentes": [],
                     "porcentaje_match": porcentaje,
                     "match_porcentaje": porcentaje,
                     "ya_asignado": False,

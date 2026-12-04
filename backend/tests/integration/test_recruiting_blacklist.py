@@ -503,8 +503,8 @@ def test_los_bloqueados_no_ocupan_el_tope_de_compatibles(
     """El tope de 100 candidatos se aplica después de excluir la Blacklist: 100 bloqueados más recientes no tapan al
     normal más antiguo."""
     headers = auth_headers(con_busquedas, empresa)
-    guardada = busqueda(empresa)
-    normal = candidato(empresa, nombre="Antiguo", created_at=datetime(2025, 1, 1))
+    guardada = busqueda(empresa, skills=["Python"])
+    normal = candidato(empresa, nombre="Antiguo", created_at=datetime(2025, 1, 1), skills=["Python"])
     db_session.add_all(
         [
             Candidato(
@@ -515,6 +515,7 @@ def test_los_bloqueados_no_ocupan_el_tope_de_compatibles(
                 estado="Activo",
                 is_blacklist=True,
                 motivo_blacklist_id=1,
+                skills=["Python"],
                 created_at=datetime(2026, 1, 1),
             )
             for n in range(100)
@@ -530,16 +531,16 @@ def test_la_exclusion_respeta_el_aislamiento_entre_empresas(
 ):
     otra = data_factory.empresa()
     de_otra = usuario_con_grupo("Recruiting", permisos=PERMISOS_CON_BUSQUEDAS, empresa_del_usuario=otra)
-    propio = candidato(empresa, nombre="Propio")
-    normal_otra = candidato(otra, nombre="NormalOtra")
-    _bloquear(client, auth_headers(de_otra, otra), candidato(otra, nombre="VetadoOtra"), 1)
+    propio = candidato(empresa, nombre="Propio", skills=["Python"])
+    normal_otra = candidato(otra, nombre="NormalOtra", skills=["Python"])
+    _bloquear(client, auth_headers(de_otra, otra), candidato(otra, nombre="VetadoOtra", skills=["Python"]), 1)
 
     headers = auth_headers(con_busquedas, empresa)
     assert [i["id"] for i in _grilla(client, headers)["items"]] == [str(propio.id)]
-    assert _compatibles(client, headers, busqueda(empresa).id) == [str(propio.id)]
+    assert _compatibles(client, headers, busqueda(empresa, skills=["Python"]).id) == [str(propio.id)]
     headers_otra = auth_headers(de_otra, otra)
     assert [i["id"] for i in _grilla(client, headers_otra)["items"]] == [str(normal_otra.id)]
-    assert _compatibles(client, headers_otra, busqueda(otra).id) == [str(normal_otra.id)]
+    assert _compatibles(client, headers_otra, busqueda(otra, skills=["Python"]).id) == [str(normal_otra.id)]
 
 
 def test_al_reactivarlo_vuelve_a_la_grilla_y_a_compatibles(client, empresa, con_busquedas, busqueda, candidato, motivos):

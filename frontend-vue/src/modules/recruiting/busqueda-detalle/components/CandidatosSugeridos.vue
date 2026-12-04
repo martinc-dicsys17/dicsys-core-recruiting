@@ -129,6 +129,14 @@ const califica = (c: CandidatoSugerido) => porcentajeMatch(c) >= props.matchMini
       </table>
     </div>
 
+    <!-- Búsqueda sin Skills / Tecnologías: no se sugiere a nadie -->
+    <div v-else-if="!(datos.skills ?? []).length" class="py-10 text-center text-dark-500" data-testid="sugeridos-sin-skills">
+      <div class="w-12 h-12 bg-dark-50 rounded-2xl flex items-center justify-center mx-auto mb-3 text-dark-400">
+        <Sparkles class="w-6 h-6" />
+      </div>
+      <p class="text-sm font-semibold text-dark-800">Cargá Skills / Tecnologías requeridas en la búsqueda para ver candidatos sugeridos.</p>
+    </div>
+
     <!-- Sin sugerencias -->
     <div v-else class="py-10 text-center text-dark-500" data-testid="sugeridos-vacio">
       <div class="w-12 h-12 bg-dark-50 rounded-2xl flex items-center justify-center mx-auto mb-3 text-dark-400">

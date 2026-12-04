@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Award, Code2, Sparkles, UserCheck, X } from '@lucide/vue'
+import { Code2, Sparkles, UserCheck, X } from '@lucide/vue'
 import { onBeforeUnmount, onMounted } from 'vue'
 
 import type { DesgloseMatch } from '../types'
@@ -90,36 +90,6 @@ const ROTULO = 'text-[10px] font-bold uppercase tracking-wider block mb-1'
             </div>
           </div>
 
-          <!-- Habilidades / Competencias (si aplican) -->
-          <div v-if="desglose.aplicaHabs" class="bg-dark-50/60 p-3.5 rounded-xl border border-dark-100 space-y-2.5">
-            <div class="flex items-center justify-between">
-              <span class="font-bold text-dark-800 flex items-center gap-1.5 text-xs">
-                <Award class="w-3.5 h-3.5 text-emerald-600" />
-                <span>Habilidades / Competencias</span>
-              </span>
-              <span class="text-[11px] text-dark-500">{{ desglose.coincHabs.length }} de {{ desglose.reqHabs.length }} coincidentes</span>
-            </div>
-            <div>
-              <span :class="[ROTULO, 'text-dark-500']">Requeridas:</span>
-              <div class="flex flex-wrap gap-1">
-                <span v-for="h in desglose.reqHabs" :key="h" :class="CHIP_REQ">{{ h }}</span>
-              </div>
-            </div>
-            <div>
-              <span :class="[ROTULO, 'text-emerald-700']">Coincidentes:</span>
-              <div class="flex flex-wrap gap-1">
-                <span v-for="h in desglose.coincHabs" :key="h" :class="CHIP_COINC">{{ h }}</span>
-                <span v-if="!desglose.coincHabs.length" class="text-dark-400 italic text-[11px]">Sin coincidencias</span>
-              </div>
-            </div>
-            <div v-if="desglose.faltHabs.length > 0">
-              <span :class="[ROTULO, 'text-rose-600']">Faltantes:</span>
-              <div class="flex flex-wrap gap-1">
-                <span v-for="h in desglose.faltHabs" :key="h" :class="CHIP_FALT">{{ h }}</span>
-              </div>
-            </div>
-          </div>
-
           <!-- Seniority -->
           <div class="bg-dark-50/60 p-3.5 rounded-xl border border-dark-100 space-y-2">
             <div class="flex items-center justify-between">
@@ -150,13 +120,10 @@ const ROTULO = 'text-[10px] font-bold uppercase tracking-wider block mb-1'
           <div class="p-3 bg-dark-100/60 rounded-xl border border-dark-200/60 text-dark-700">
             <span class="text-[10px] font-bold uppercase tracking-wider text-dark-500 block mb-0.5">Fórmula de Cálculo:</span>
             <div class="font-mono text-[11.5px] font-semibold text-dark-900 mt-1">
-              Skills (+{{ desglose.aporteSkills }}%) + Seniority (+{{ desglose.aporteSeniority }}%) =
+              ({{ desglose.totCoinc }} coincidentes / {{ desglose.totReq || 1 }} requeridas) × 100 =
               <span class="font-bold text-primary-700">{{ desglose.porcentaje }}%</span>
             </div>
-            <div class="text-[10.5px] text-dark-500 mt-1">
-              Skills: ({{ desglose.totCoinc }} coincidentes / {{ desglose.totReq || 1 }} requeridas) × 70% | Seniority:
-              {{ desglose.senCoincide ? '100% × 30% = +30%' : '0% × 30% = +0%' }}
-            </div>
+            <div class="text-[10.5px] text-dark-500 mt-1">Solo cuentan las Skills / Tecnologías requeridas. El seniority es informativo y no suma.</div>
           </div>
         </div>
 

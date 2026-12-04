@@ -58,6 +58,7 @@ from backend.modules.recruiting.services import (
     CVPersistenciaError,
     OcultadorCandidatosEnBusqueda,
     OportunidadService,
+    skills_coincidentes,
     usuario_es_grupo_externos,
 )
 from backend.modules.usuarios.models import Usuario
@@ -1218,17 +1219,12 @@ class PostulacionService:
     @staticmethod
     def calcular_match_skills(candidato: Candidato, solicitud: Solicitud) -> tuple[int, List[str], List[str]]:
         """Porcentaje de las skills requeridas de la búsqueda que tiene el candidato, sus coincidentes y las requeridas.
-        Una búsqueda sin skills da 0 %."""
+        Una búsqueda sin skills da 0 %. Igualdad exacta (ver `skills_coincidentes`), la misma regla de los candidatos
+        sugeridos de la búsqueda."""
         requeridas = PostulacionService._skills_requeridas(solicitud)
         if not requeridas:
             return 0, [], []
-        del_candidato = {s.strip().lower(): s.strip() for s in lista_de_textos(candidato.skills) if s.strip()}
-        coincidentes = []
-        for req in requeridas:
-            for clave in del_candidato:
-                if req.lower() == clave or req.lower() in clave or clave in req.lower():
-                    coincidentes.append(del_candidato[clave])
-                    break
+        coincidentes = skills_coincidentes(requeridas, lista_de_textos(candidato.skills))
         return int(len(coincidentes) / len(requeridas) * 100), coincidentes, requeridas
 
     @staticmethod
@@ -1267,7 +1263,8 @@ class PostulacionService:
         db: Session, empresa_id: uuid.UUID, candidato_id: uuid.UUID, current_user: Optional[Usuario] = None
     ) -> List[Dict[str, Any]]:
         """Búsquedas Abiertas a las que el candidato todavía no está asignado y con las que es compatible: skills (70 %)
-        y seniority (30 %); sin skills en la búsqueda decide el seniority. 403 para el grupo EXTERNOS."""
+        y seniority (30 %). Una búsqueda sin skills requeridas no se ofrece (igual que en los candidatos sugeridos de la
+        búsqueda). 403 para el grupo EXTERNOS."""
         OportunidadService.exigir_no_externo(
             db, empresa_id, current_user, "Los usuarios del grupo EXTERNOS no tienen acceso a Smart Matching"
         )
@@ -1312,15 +1309,9 @@ class PostulacionService:
             skills_pct, coincidentes, requeridas = PostulacionService.calcular_match_skills(candidato, b)
             sen_pct, sen_ok = PostulacionService.compatibilidad_seniority(candidato.seniority, b.seniority)
             if not requeridas:
-                total = sen_pct
-                es_elegible = sen_ok and total >= min(minimo, 45)
-            else:
-                total = int(round(skills_pct * 0.70 + sen_pct * 0.30))
-                es_elegible = (
-                    total >= minimo
-                    or skills_pct >= minimo
-                    or (len(coincidentes) > 0 and sen_pct >= 75 and total >= 40)
-                )
+                continue
+            total = int(round(skills_pct * 0.70 + sen_pct * 0.30))
+            es_elegible = total >= minimo or skills_pct >= minimo or (len(coincidentes) > 0 and sen_pct >= 75 and total >= 40)
             if es_elegible:
                 elegibles.append(
                     {

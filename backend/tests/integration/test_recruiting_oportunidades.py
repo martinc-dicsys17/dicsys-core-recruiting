@@ -855,7 +855,7 @@ def test_smart_matching_ordena_por_coincidencia_y_excluye_asignados_y_sin_coinci
 ):
     guardada = busqueda(empresa, skills=["Python", "SQL"], habilidades=["Liderazgo"])
     total = candidato(empresa, nombre="Total", apellido="A", creador=reclutador, skills=["python", "sql"])
-    parcial = candidato(empresa, nombre="Parcial", apellido="B", creador=reclutador, skills=["Python 3"])
+    parcial = candidato(empresa, nombre="Parcial", apellido="B", creador=reclutador, skills=["Python"])
     candidato(empresa, nombre="Ninguno", apellido="C", creador=reclutador, skills=["Cobol"])
     asignado = candidato(empresa, nombre="Asignado", apellido="D", creador=reclutador, skills=["Python", "SQL"])
     headers = auth_headers(reclutador, empresa)
@@ -863,20 +863,103 @@ def test_smart_matching_ordena_por_coincidencia_y_excluye_asignados_y_sin_coinci
 
     items = client.get(f"{URL}/{guardada.id}/candidatos-compatibles", headers=headers).json()
     assert [i["id"] for i in items] == [str(total.id), str(parcial.id)]
-    assert (items[0]["porcentaje_match"], items[0]["match_porcentaje"]) == (66, 66)
+    assert (items[0]["porcentaje_match"], items[0]["match_porcentaje"]) == (100, 100)
     assert items[0]["skills_coincidentes"] == ["python", "sql"]
-    assert items[1]["porcentaje_match"] == 33
+    assert (items[1]["porcentaje_match"], items[1]["skills_coincidentes"]) == (50, ["Python"])
+    assert items[1]["habilidades_coincidentes"] == []
 
 
-def test_smart_matching_filtra_por_texto_y_sin_requisitos_sugiere_a_todos(
+def test_smart_matching_sin_skills_en_la_busqueda_no_sugiere_a_nadie(client, reclutador, empresa, busqueda, candidato):
+    # Las habilidades blandas y las skills deseadas no alcanzan: hacen falta «Skills / Tecnologías requeridas»
+    guardada = busqueda(empresa, habilidades=["Liderazgo"], skills_deseadas=["Python"])
+    candidato(empresa, nombre="Julia", apellido="Mendez", creador=reclutador, skills=["Python"])
+    items = client.get(f"{URL}/{guardada.id}/candidatos-compatibles", headers=auth_headers(reclutador, empresa)).json()
+    assert items == []
+
+
+def test_smart_matching_parcial_lista_las_skills_que_coinciden_y_calcula_el_porcentaje(
     client, reclutador, empresa, busqueda, candidato
 ):
-    guardada = busqueda(empresa)
-    candidato(empresa, nombre="Julia", apellido="Mendez", creador=reclutador)
-    candidato(empresa, nombre="Pedro", apellido="Suarez", creador=reclutador)
+    guardada = busqueda(empresa, skills=["Python", "SQL", "Docker", "AWS"])
+    candidato(empresa, nombre="Julia", apellido="Mendez", creador=reclutador, skills=["Python", "AWS", "Cobol"])
+    items = client.get(f"{URL}/{guardada.id}/candidatos-compatibles", headers=auth_headers(reclutador, empresa)).json()
+    assert len(items) == 1
+    assert (items[0]["porcentaje_match"], items[0]["skills_coincidentes"]) == (50, ["Python", "AWS"])
+
+
+def test_smart_matching_las_habilidades_blandas_iguales_no_suman(
+    client, reclutador, empresa, busqueda, candidato, db_session
+):
+    guardada = busqueda(empresa, skills=["Python"], habilidades=["Liderazgo", "Comunicacion"])
+    iguales_en_habilidades = candidato(empresa, nombre="Blando", creador=reclutador, skills=["Cobol"])
+    iguales_en_habilidades.habilidades = ["Liderazgo", "Comunicacion"]
+    con_skill = candidato(empresa, nombre="Tecnico", creador=reclutador, skills=["Python"])
+    db_session.commit()
+    items = client.get(f"{URL}/{guardada.id}/candidatos-compatibles", headers=auth_headers(reclutador, empresa)).json()
+    assert [(i["id"], i["porcentaje_match"]) for i in items] == [(str(con_skill.id), 100)]
+
+
+def test_smart_matching_compara_sin_distinguir_mayusculas_ni_espacios(client, reclutador, empresa, busqueda, candidato):
+    guardada = busqueda(empresa, skills=["  Power   BI ", "node.js"])
+    candidato(empresa, nombre="Julia", apellido="Mendez", creador=reclutador, skills=["power bi", " NODE.JS  "])
+    items = client.get(f"{URL}/{guardada.id}/candidatos-compatibles", headers=auth_headers(reclutador, empresa)).json()
+    assert len(items) == 1 and items[0]["porcentaje_match"] == 100
+    assert items[0]["skills_coincidentes"] == ["power bi", "NODE.JS"]
+
+
+def test_smart_matching_exige_igualdad_exacta_java_no_es_javascript(client, reclutador, empresa, busqueda, candidato):
+    guardada = busqueda(empresa, skills=["Java"])
+    candidato(empresa, nombre="Julia", apellido="Mendez", creador=reclutador, skills=["JavaScript"])
+    exacto = candidato(empresa, nombre="Pedro", apellido="Suarez", creador=reclutador, skills=["java"])
+    items = client.get(f"{URL}/{guardada.id}/candidatos-compatibles", headers=auth_headers(reclutador, empresa)).json()
+    assert [i["id"] for i in items] == [str(exacto.id)]
+
+
+def test_busquedas_elegibles_usa_la_misma_igualdad_exacta_que_los_candidatos_sugeridos(
+    client, usuario_con_grupo, empresa, busqueda, candidato
+):
+    reclutador = usuario_con_grupo(
+        "Recruiting",
+        permisos=["recruiting", "recruiting.candidatos", "recruiting.oportunidades", "recruiting.gestion_busquedas"],
+    )
+    guardada = busqueda(empresa, skills=["Java", "Power BI"], seniority="Senior")
+    exacto = candidato(empresa, creador=reclutador, skills=["java", " power   bi "])
+    parecido = candidato(empresa, creador=reclutador, skills=["JavaScript", "Power BI Desktop"])
     headers = auth_headers(reclutador, empresa)
-    todos = client.get(f"{URL}/{guardada.id}/candidatos-compatibles", headers=headers).json()
-    assert len(todos) == 2 and all(i["porcentaje_match"] == 100 for i in todos)
+
+    def elegibles(c):
+        respuesta = client.get(f"/api/v1/recruiting/candidatos/{c.id}/busquedas-elegibles", headers=headers)
+        assert respuesta.status_code == 200
+        return respuesta.json()
+
+    [encontrada] = elegibles(exacto)
+    assert (encontrada["id"], encontrada["match_skills"]) == (str(guardada.id), 100)
+    assert elegibles(parecido) == []
+    # El mismo candidato da el mismo porcentaje de skills en las dos pantallas
+    sugeridos = client.get(f"{URL}/{guardada.id}/candidatos-compatibles", headers=headers).json()
+    assert [(i["id"], i["porcentaje_match"]) for i in sugeridos] == [(str(exacto.id), 100)]
+
+
+def test_busquedas_elegibles_no_ofrece_busquedas_sin_skills(client, usuario_con_grupo, empresa, busqueda, candidato):
+    usuario = usuario_con_grupo(
+        "Recruiting",
+        permisos=["recruiting", "recruiting.candidatos", "recruiting.oportunidades", "recruiting.gestion_busquedas"],
+    )
+    # Mismo seniority y habilidades blandas iguales: sin «Skills / Tecnologías requeridas» no se ofrece
+    busqueda(empresa, seniority="Senior", habilidades=["Liderazgo"], skills_deseadas=["Python"])
+    con_skills = busqueda(empresa, skills=["Python"], seniority="Senior")
+    c = candidato(empresa, creador=usuario, skills=["Python"])
+    respuesta = client.get(f"/api/v1/recruiting/candidatos/{c.id}/busquedas-elegibles", headers=auth_headers(usuario, empresa))
+    assert respuesta.status_code == 200
+    assert [b["id"] for b in respuesta.json()] == [str(con_skills.id)]
+
+
+def test_smart_matching_filtra_por_texto(client, reclutador, empresa, busqueda, candidato):
+    guardada = busqueda(empresa, skills=["Python"])
+    candidato(empresa, nombre="Julia", apellido="Mendez", creador=reclutador, skills=["Python"])
+    candidato(empresa, nombre="Pedro", apellido="Suarez", creador=reclutador, skills=["Python"])
+    headers = auth_headers(reclutador, empresa)
+    assert len(client.get(f"{URL}/{guardada.id}/candidatos-compatibles", headers=headers).json()) == 2
     filtrados = client.get(
         f"{URL}/{guardada.id}/candidatos-compatibles", headers=headers, params={"q": "mendez"}
     ).json()
@@ -887,10 +970,10 @@ def test_smart_matching_respeta_la_visibilidad_de_candidatos_y_la_empresa(
     client, usuario_con_grupo, empresa, busqueda, candidato, data_factory
 ):
     colaborador = usuario_con_grupo("Colaboradores")
-    guardada = busqueda(empresa)
-    propio = candidato(empresa, nombre="Propio", creador=colaborador)
-    candidato(empresa, nombre="DeOtro", creador=usuario_con_grupo("Recruiting"))
-    candidato(data_factory.empresa(), nombre="OtraEmpresa")
+    guardada = busqueda(empresa, skills=["Python"])
+    propio = candidato(empresa, nombre="Propio", creador=colaborador, skills=["Python"])
+    candidato(empresa, nombre="DeOtro", creador=usuario_con_grupo("Recruiting"), skills=["Python"])
+    candidato(data_factory.empresa(), nombre="OtraEmpresa", skills=["Python"])
     items = client.get(f"{URL}/{guardada.id}/candidatos-compatibles", headers=auth_headers(colaborador, empresa)).json()
     assert [i["id"] for i in items] == [str(propio.id)]
 

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { AlertCircle, FileUp, Mail, Plus, Upload } from '@lucide/vue'
+import { AlertCircle, FileUp, Plus, Upload } from '@lucide/vue'
 import Button from 'primevue/button'
 import Toast from 'primevue/toast'
 import { useToast } from 'primevue/usetoast'
@@ -100,21 +100,6 @@ async function eliminarCandidato(c: CandidatoListado): Promise<void> {
   }
 }
 
-// ---- TEMPORAL: prueba del envío de mails ----
-const enviandoMail = ref(false)
-async function enviarMailDePrueba(): Promise<void> {
-  if (enviandoMail.value) return
-  enviandoMail.value = true
-  try {
-    const mensaje = await candidatosRepository.enviarMailDePrueba()
-    toast.add({ severity: 'success', summary: mensaje, life: 5000 })
-  } catch (e) {
-    toast.add({ severity: 'error', summary: e instanceof Error ? e.message : 'No se pudo enviar el mail de ejemplo.', life: 8000 })
-  } finally {
-    enviandoMail.value = false
-  }
-}
-
 // ---- Carga de CV ----
 const cargaIndividualAbierta = ref(false)
 const cargaMasiva = useCargaMasiva((tipo, mensaje) =>
@@ -173,14 +158,6 @@ const ICONO_CARGA =
             </span>
           </button>
         </template>
-        <!-- TEMPORAL: prueba del envío de mails -->
-        <button type="button" :class="BOTON_CARGA" :disabled="enviandoMail" title="Manda un mail de ejemplo." data-testid="enviar-mail-prueba" @click="enviarMailDePrueba()">
-          <span :class="ICONO_CARGA"><Mail class="h-4 w-4" /></span>
-          <span>
-            <span class="block text-xs leading-tight font-bold text-dark-800">Enviar mail</span>
-            <span class="mt-0.5 block text-[11px] leading-tight font-normal text-dark-400">Manda un mail de ejemplo.</span>
-          </span>
-        </button>
         <!-- Nuevo Candidato: la ruta de Flask valida el permiso y lleva a la pantalla Vue del alta -->
         <a
           :href="enlaceNuevo"

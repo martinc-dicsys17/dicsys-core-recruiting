@@ -140,18 +140,12 @@ export interface DesgloseMatch {
   senRequerido: string
   senCandidato: string
   senCoincide: boolean
-  aporteSkills: number
-  aporteSeniority: number
   porcentaje: number
   totReq: number
   totCoinc: number
   reqSkills: string[]
   coincSkills: string[]
   faltSkills: string[]
-  reqHabs: string[]
-  coincHabs: string[]
-  faltHabs: string[]
-  aplicaHabs: boolean
 }
 
 export type TipoAviso = 'success' | 'error'
