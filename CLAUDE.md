@@ -105,6 +105,8 @@
 - **Git**: el control de versiones lo gestiona el usuario. Nada de commit ni push por cuenta propia, ni de reset,
   checkout destructivo u otra operación que pueda descartar cambios del usuario. Staging solo si el usuario lo pide, y
   solo de lo que pide. Se pueden consultar `git status`, `git diff` y `git log`.
+- **Cuenta de GitHub**: commits y push siempre con la cuenta de GitHub martinc-dicsys17. La config local del repo ya lo
+  fija; no cambiarla.
 - **Docker**: no modificar, detener, reiniciar, eliminar ni reconstruir contenedores, imágenes o volúmenes del stack
   sin autorización explícita. Se puede consultar su estado y usar el entorno existente para validar. Quedan permitidos
   sin pedir permiso el compose de tests (`docker-compose.test.yml`, con `run --rm` y su base propia, aunque arme su
