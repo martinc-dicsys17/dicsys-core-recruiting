@@ -502,6 +502,7 @@ Lo que sigue en Flask, y por qué:
 | `GET /oportunidades/{id}/pipeline-columna/{columna}` | Candidatos de una columna de la vista global |
 | `GET /motivos-descarte?etapa=` | Motivos de descarte de la etapa (sin motivos propios, los de Screening) |
 | `PUT /oportunidades/{id}/candidatos/{cid}/etapa` | Mover, descartar o reingresar |
+| `GET /oportunidades/{id}/aviso-lider` | A quién se le avisa al pasar a Entrevista Líder Dicsys: `estado` (`con_email`, `sin_lider`, `no_en_catalogo`, `sin_email`, `ambiguo`), nombre y email del líder (403 al grupo EXTERNOS) |
 | `GET /oportunidades/{id}/candidatos/{cid}/historial` | Movimientos del candidato en la búsqueda |
 | `GET/POST/PUT /oportunidades/{id}/candidatos/{cid}/incorporacion` | Estado de la incorporación real (con su auditoría y las vacantes), confirmarla (201) y corregir su fecha con motivo |
 | `POST/GET /oportunidades/{id}/candidatos/{cid}/archivos-etapa`, `GET /archivos-etapa/{id}/descargar` | Adjuntos de etapa (hasta 10 MB) |
@@ -521,6 +522,12 @@ desde la búsqueda: Búsquedas; duplicados: Dashboard).
 - **Descarte** desde cualquier etapa activa, con un motivo del catálogo de esa etapa. Un descartado solo reingresa a
   Entrevista RRHH, con el motivo de reingreso obligatorio.
 - **Pretensión salarial bruta** (entero positivo, ARS) obligatoria al pasar de Entrevista RRHH a Entrevista Líder Dicsys.
+- **Aviso al líder**: al pasar un candidato a Entrevista Líder Dicsys (no si ya estaba) se le manda un mail al líder de la
+  búsqueda, siempre a su email real del catálogo `recruiting_lideres` en cualquier ambiente (no aplica
+  `MAIL_DESTINATARIO_PRUEBA`). El líder se busca por nombre sin distinguir mayúsculas ni espacios; si no hay líder, no está
+  en el catálogo, no tiene email o el nombre es ambiguo, no se envía. El envío es en segundo plano, con 2 reintentos, y un
+  fallo solo queda en el log: nunca rompe el movimiento. Mover Etapa muestra a quién se avisa (o por qué no) con
+  `GET .../aviso-lider`, que usa la misma búsqueda que el envío.
 - **Observación** de un movimiento: hasta 50 caracteres (el descarte no tiene límite).
 - **Ingreso no cierra la búsqueda**: deja a la persona con la incorporación pendiente (se pueden tener varias a la vez). La
   incorporación se confirma aparte y la búsqueda pasa a Ganada al confirmar la última vacante. Una Ganada no admite

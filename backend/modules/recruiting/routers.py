@@ -22,6 +22,7 @@ from backend.core.errores import responde
 from backend.core.paginacion import MAXIMO, POR_PAGINA, paginar
 from backend.database import get_db
 from backend.dependencies import get_current_user, get_empresa_activa, require_admin, require_submodulo
+from backend.modules.recruiting.aviso_lider import AvisoLiderResponse, AvisoLiderService
 from backend.modules.recruiting.backup_schemas import (
     BackupEstadoResponse,
     ImportacionConfirmarRequest,
@@ -1213,6 +1214,23 @@ async def listar_pipeline_candidatos(
         db, empresa_id, oportunidad_id, current_user, etapa=etapa, alcance=alcance_candidatos, sin_blacklist=True
     )
     return [CandidatoEnBusqueda(**fila) for fila in filas]
+
+
+@router.get(
+    "/oportunidades/{oportunidad_id}/aviso-lider",
+    response_model=AvisoLiderResponse,
+    operation_id="recruiting_pipeline_aviso_lider",
+    responses=responde(403, 404),
+    dependencies=[acceso_pipeline],
+)
+async def obtener_aviso_lider(
+    oportunidad_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    empresa_id: uuid.UUID = Depends(get_empresa_activa),
+    current_user: Usuario = Depends(get_current_user),
+):
+    """A quién se le avisa por mail cuando un candidato pasa a «Entrevista Líder Dicsys» (el mismo líder que usa el envío)."""
+    return AvisoLiderService.consultar(db, empresa_id, oportunidad_id, current_user)
 
 
 @router.get(

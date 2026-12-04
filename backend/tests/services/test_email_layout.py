@@ -23,6 +23,14 @@ def test_layout_con_la_marca_en_azul_y_los_datos_escapados():
     assert "A&amp;B" in cuerpo and "<script>" not in cuerpo
 
 
+def test_nombre_de_marca_propio_solo_cuando_se_pide():
+    por_defecto = correo.pagina(titulo="T", cuerpo=correo.parrafo("x"))
+    propio = correo.pagina(titulo="T", cuerpo=correo.parrafo("x"), nombre_marca="Dicsys <b>")
+
+    assert por_defecto.count(correo.marca()) == 2  # encabezado y pie, como siempre
+    assert propio.count("Dicsys &lt;b&gt;") == 2 and correo.marca() not in propio
+
+
 def test_bienvenida_con_el_link_y_los_datos_escapados():
     html = emails.bienvenida("Ana <b>", "ana@dicsys.com", "https://core/magic?t=1&x=2", 24)
     assert "Ana &lt;b&gt;" in html and "ana@dicsys.com" in html

@@ -8,16 +8,22 @@ recálculo de contadores, que ya viven ahí.
 
 import logging
 import os
+import threading
+import time
 import unicodedata
 import uuid
+from datetime import timezone
 from typing import Any, Dict, List, Optional, Tuple
+from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException, UploadFile
 from sqlalchemy import exists, false, func, or_
 from sqlalchemy.orm import Session
 
+from backend.core.email import email_service
 from backend.core.utils import utc_now
 from backend.modules.permisos.models import Grupo, usuario_grupo
+from backend.modules.recruiting import emails
 from backend.modules.recruiting.estados_busqueda_services import exigir_incorporacion_no_confirmada
 from backend.modules.recruiting.models import (
     Candidato,
@@ -27,6 +33,7 @@ from backend.modules.recruiting.models import (
     HistorialPipeline,
     Postulacion,
     RecruitingEtapa,
+    RecruitingLider,
     RecruitingMotivoBlacklist,
     RecruitingMotivoDescarte,
     RecruitingMotivoDescarteEtapa,
@@ -55,7 +62,13 @@ from backend.modules.recruiting.services import (
 )
 from backend.modules.usuarios.models import Usuario
 
+logger = logging.getLogger(__name__)
+
 SIN_IDENTIFICAR = "Sin identificar"
+ETAPA_ENTREVISTA_LIDER = "Entrevista Líder Dicsys"
+ZONA_ARGENTINA = "America/Argentina/Buenos_Aires"
+REINTENTOS_AVISO_LIDER = 2
+ESPERA_REINTENTO_SEGUNDOS = 3
 ESTADO_DESCARTADO = "Descartado"
 ETAPA_DESCARTADOS = "Descartados"
 
@@ -506,11 +519,138 @@ class PipelineService:
         current_user: Optional[Usuario] = None,
     ) -> GestionBusqueda:
         """Mueve, descarta o reingresa a un candidato (ver `_mover`) y deja actualizados los contadores de la búsqueda."""
+        etapa_previa = PipelineService._etapa_previa(db, empresa_id, oportunidad_id, candidato_id)
         registro = PipelineService._mover(db, empresa_id, oportunidad_id, candidato_id, datos, usuario, current_user)
         solicitud = db.query(Solicitud).filter(Solicitud.id == oportunidad_id, Solicitud.empresa_id == empresa_id).first()
         if solicitud:
             CandidatosDeBusquedaService.recalcular_metricas(db, solicitud)
+        PipelineService._avisar_al_lider(db, solicitud, registro, etapa_previa, usuario, current_user)
         return registro
+
+    # ---- aviso al líder ----------------------------------------------------------------------------------------------
+
+    @staticmethod
+    def _etapa_previa(
+        db: Session, empresa_id: uuid.UUID, oportunidad_id: uuid.UUID, candidato_id: uuid.UUID
+    ) -> Optional[str]:
+        """Etapa del candidato en la búsqueda antes de moverlo (None si no tiene gestión vigente)."""
+        etapa = (
+            db.query(GestionBusqueda.etapa_actual)
+            .filter(
+                GestionBusqueda.empresa_id == empresa_id,
+                GestionBusqueda.oportunidad_id == oportunidad_id,
+                GestionBusqueda.candidato_id == candidato_id,
+                GestionBusqueda.deleted_at.is_(None),
+            )
+            .scalar()
+        )
+        return PipelineService.normalizar_nombre_etapa(etapa) if etapa else None
+
+    @staticmethod
+    def _email_del_lider(db: Session, nombre: Optional[str]) -> Optional[Tuple[str, str]]:
+        """(nombre, email) del líder del catálogo con ese nombre, sin distinguir mayúsculas ni espacios.
+        None si no está, si no tiene email o si el nombre es ambiguo (la búsqueda guarda el texto, no el id)."""
+        clave = " ".join((nombre or "").split()).lower()
+        if not clave:
+            return None
+        coinciden = [
+            lider
+            for lider in db.query(RecruitingLider).all()
+            if " ".join((lider.nombre or "").split()).lower() == clave
+        ]
+        if len(coinciden) > 1:
+            logger.warning(
+                "Sin aviso a líder: el nombre %r coincide con %s líderes del catálogo", nombre, len(coinciden)
+            )
+            return None
+        email = (coinciden[0].email or "").strip() if coinciden else ""
+        return (coinciden[0].nombre, email) if email else None
+
+    @staticmethod
+    def _avisar_al_lider(
+        db: Session,
+        solicitud: Optional[Solicitud],
+        registro: GestionBusqueda,
+        etapa_previa: Optional[str],
+        usuario: Optional[str],
+        current_user: Optional[Usuario],
+    ) -> None:
+        """Si el candidato pasó a Entrevista Líder Dicsys, le manda el mail al líder de la búsqueda, en segundo plano.
+        Nunca rompe el cambio de etapa, que ya está guardado: cualquier fallo queda solo en el log."""
+        try:
+            if (
+                solicitud is None
+                or registro.etapa_actual != ETAPA_ENTREVISTA_LIDER
+                or etapa_previa == ETAPA_ENTREVISTA_LIDER
+            ):
+                return
+            lider = PipelineService._email_del_lider(db, solicitud.lider_nombre)
+            if lider is None:
+                logger.info(
+                    "Sin aviso a líder (búsqueda %s): no hay líder asignado o no tiene email", solicitud.id_busqueda
+                )
+                return
+            nombre_lider, email_lider = lider
+            id_busqueda = solicitud.id_busqueda  # para el log: no se escribe el email de nadie
+            candidato = db.query(Candidato).filter(Candidato.id == registro.candidato_id).first()
+            quien = usuario
+            if current_user is not None:
+                quien = f"{current_user.nombre} {current_user.apellido or ''}".strip() or usuario
+            fecha = (
+                (registro.fecha_cambio_etapa or utc_now())
+                .replace(tzinfo=timezone.utc)
+                .astimezone(ZoneInfo(ZONA_ARGENTINA))
+            )
+            html = emails.entrevista_lider(
+                lider=nombre_lider,
+                nombre=candidato.nombre,
+                apellido=candidato.apellido,
+                email=candidato.email,
+                telefono=candidato.telefono,
+                busqueda=solicitud.titulo,
+                cliente=solicitud.cliente,
+                etapa_anterior=etapa_previa,
+                etapa_nueva=registro.etapa_actual,
+                fecha_hora=fecha.strftime("%d/%m/%Y %H:%M") + " (hora de Argentina)",
+                movido_por=quien,
+                pretension=registro.pretension_salarial_bruta_ars,
+                feedback=registro.feedback_etapa,
+            )
+            asunto = emails.asunto_entrevista_lider(f"{candidato.nombre} {candidato.apellido}", solicitud.titulo)
+        except Exception:
+            logger.exception("No se pudo armar el aviso al líder por Entrevista Líder Dicsys")
+            return
+
+        def enviar() -> None:
+            intentos = 1 + REINTENTOS_AVISO_LIDER
+            for intento in range(1, intentos + 1):
+                try:
+                    email_service.send(to=email_lider, subject=asunto, html=html)
+                    logger.info(
+                        "Aviso de Entrevista Líder Dicsys enviado (búsqueda %s, intento %s)", id_busqueda, intento
+                    )
+                    return
+                except Exception:
+                    logger.exception(
+                        "Falló el aviso de Entrevista Líder Dicsys (búsqueda %s, intento %s de %s)",
+                        id_busqueda,
+                        intento,
+                        intentos,
+                    )
+                    if intento < intentos:
+                        time.sleep(ESPERA_REINTENTO_SEGUNDOS)
+
+        try:
+            PipelineService._en_segundo_plano(enviar)
+        except Exception:
+            logger.exception("No se pudo lanzar el envío del aviso al líder por Entrevista Líder Dicsys")
+
+    @staticmethod
+    def _en_segundo_plano(tarea) -> None:
+        """Corre la tarea en un hilo daemon (el SMTP y las esperas entre reintentos tardan segundos). La tarea no usa la
+        base: recibe todo armado. Si el backend se reinicia justo entonces el aviso se pierde, aceptable para un aviso.
+        Los tests lo reemplazan para correrla en el acto."""
+        threading.Thread(target=tarea, daemon=True, name="aviso-entrevista-lider").start()
 
     @staticmethod
     def _mover(

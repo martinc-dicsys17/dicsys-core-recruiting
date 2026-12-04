@@ -13,6 +13,7 @@ import ModalMoverEtapa from './components/ModalMoverEtapa.vue'
 import ModalOfertas from './components/ModalOfertas.vue'
 import ModalReingresar from './components/ModalReingresar.vue'
 import TablaPipeline from './components/TablaPipeline.vue'
+import { useAvisoLider } from './composables/useAvisoLider'
 import { useIncorporacion } from './composables/useIncorporacion'
 import { ofertasDe, useOfertas } from './composables/useOfertas'
 import { usePermisosPipeline } from './composables/usePermisosPipeline'
@@ -101,6 +102,8 @@ onBeforeUnmount(() => clearTimeout(temporizador))
 // ---- Modales ----
 type Modal = 'mover' | 'descartar' | 'reingresar' | 'ofertas' | 'incorporacion'
 const modal = ref<Modal | null>(null)
+// El líder al que se avisa al llegar a Entrevista Líder Dicsys: solo se consulta con «Mover Etapa» abierto.
+const avisoLider = useAvisoLider(id, computed(() => modal.value === 'mover'))
 const seleccionado = ref<CandidatoPipeline | null>(null)
 const guardando = ref(false)
 
@@ -343,6 +346,9 @@ const cerrarModal = () => (modal.value = null)
       v-if="modal === 'mover' && seleccionado"
       :candidato="seleccionado"
       :guardando="guardando"
+      :aviso-lider="avisoLider.data.value"
+      :aviso-lider-cargando="avisoLider.isPending.value"
+      :aviso-lider-error="avisoLider.isError.value"
       @cerrar="cerrarModal"
       @confirmar="confirmarAvance"
     />

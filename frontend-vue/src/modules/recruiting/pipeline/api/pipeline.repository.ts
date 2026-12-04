@@ -3,6 +3,7 @@ import { formularioCambio } from '../movimientos'
 import { ERROR_PIPELINE } from '../presentacion'
 import type {
   AlcanceCandidatos,
+  AvisoLider,
   BusquedaAbierta,
   BusquedaPipeline,
   CambioEtapa,
@@ -155,6 +156,10 @@ export const pipelineRepository = {
       { estado, fecha_respuesta: fechaRespuesta },
       'No se pudo registrar la respuesta.',
     ),
+
+  /** Líder al que se le avisa por mail al pasar un candidato a Entrevista Líder Dicsys (la regla es la del backend). */
+  avisoLider: (busquedaId: string) =>
+    obtener<AvisoLider>(`/oportunidades/${busquedaId}/aviso-lider`, 'No se pudo consultar al líder de la búsqueda.'),
 
   /** Incorporación real de la postulación: estado de la confirmación, historial de correcciones y vacantes. */
   incorporacion: (busquedaId: string, candidatoId: string) =>

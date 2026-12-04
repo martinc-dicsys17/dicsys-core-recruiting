@@ -30,3 +30,62 @@ def entrevista_rrhh(nombre_completo: str, busqueda: str, email_original: Optiona
             + correo.parrafo("Saludos cordiales,<br><strong>Equipo de Talento – Dicsys</strong>")
         ),
     )
+
+
+def asunto_entrevista_lider(candidato: str, busqueda: str) -> str:
+    """Una sola línea: un salto en el nombre o el título haría que el SMTP rechace el encabezado."""
+    return " ".join(f"Dicsys | Candidato para tu entrevista: {candidato} – {busqueda}".split())
+
+
+def pretension_ars(importe: int) -> str:
+    """Importe entero con puntos de miles: `$ 1.234.567 ARS`."""
+    return f"$ {importe:,}".replace(",", ".") + " ARS"
+
+
+def entrevista_lider(
+    *,
+    lider: str,
+    nombre: str,
+    apellido: str,
+    email: Optional[str],
+    telefono: Optional[str],
+    busqueda: str,
+    cliente: Optional[str],
+    etapa_anterior: Optional[str],
+    etapa_nueva: str,
+    fecha_hora: str,
+    movido_por: Optional[str],
+    pretension: Optional[int],
+    feedback: Optional[str],
+) -> str:
+    """Aviso al líder de que un candidato pasó a su Entrevista Líder Dicsys. Todo dato pasa por `e()`."""
+    sin_dato = "No informado"
+    filas = [
+        ("👤", "Candidato", correo.e(f"{nombre} {apellido}")),
+        ("✉️", "Email", correo.e(email or sin_dato)),
+        ("📞", "Teléfono", correo.e(telefono or sin_dato)),
+        ("💼", "Búsqueda", correo.e(busqueda)),
+        ("🏢", "Cliente", correo.e(cliente or sin_dato)),
+        ("🔄", "Cambio de etapa", f"{correo.e(etapa_anterior or 'Sin etapa previa')} → {correo.e(etapa_nueva)}"),
+        ("🕒", "Fecha y hora", correo.e(fecha_hora)),
+        ("🧑‍💼", "Movido por", correo.e(movido_por or sin_dato)),
+        ("💰", "Pretensión salarial bruta", correo.e(pretension_ars(pretension)) if pretension else sin_dato),
+    ]
+    feedback_html = (
+        correo.caja(f"<strong>Feedback de la etapa:</strong><br>{correo.e(feedback)}", icono="📝") if feedback else ""
+    )
+    return correo.pagina(
+        titulo="Candidato para tu entrevista",
+        icono="🤝",
+        nombre_marca="Dicsys",
+        cuerpo=(
+            correo.parrafo(f"Estimado/a <strong>{correo.e(lider)}</strong>,")
+            + correo.parrafo(
+                "Te informamos que un candidato avanzó a la etapa de <strong>Entrevista Líder Dicsys</strong> y "
+                "queda a la espera de tu entrevista. Estos son los datos:"
+            )
+            + correo.credenciales(filas)
+            + feedback_html
+            + correo.parrafo("Saludos cordiales,<br><strong>Equipo de Talento – Dicsys</strong>")
+        ),
+    )

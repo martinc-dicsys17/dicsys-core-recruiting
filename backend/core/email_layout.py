@@ -152,12 +152,15 @@ def pagina(
     seccion: Optional[str] = None,
     pie: Optional[str] = None,
     icono: Optional[str] = None,
+    nombre_marca: Optional[str] = None,
 ) -> str:
     """
     El mail completo. `titulo`, `subtitulo`, `seccion` y `pie` son texto plano; `icono` es
     un emoji que va en un círculo arriba del título; `cuerpo` es la concatenación de las
-    piezas de este módulo (filas de la tabla principal).
+    piezas de este módulo (filas de la tabla principal). `nombre_marca` es el nombre del encabezado azul y del
+    pie; sin él se usa el de la aplicación («Dicsys Core»).
     """
+    marca_html = e(nombre_marca) if nombre_marca else marca()
     icono_html = (
         f'<table role="presentation" align="center" cellpadding="0" cellspacing="0" '
         f'style="margin:0 auto 14px;"><tr><td align="center" valign="middle" width="64" height="64" '
@@ -179,7 +182,7 @@ def pagina(
 <tr><td align="center">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;background:#FFFFFF;border-radius:14px;overflow:hidden;box-shadow:0 2px 10px rgba(15,23,42,0.08);">
   <tr><td style="{_DEGRADE}padding:18px 40px;">
-    <div style="font-size:20px;font-weight:bold;color:#FFFFFF;letter-spacing:0.3px;">{marca()}</div>{seccion_html}
+    <div style="font-size:20px;font-weight:bold;color:#FFFFFF;letter-spacing:0.3px;">{marca_html}</div>{seccion_html}
   </td></tr>
   <tr><td align="center" style="padding:34px 40px 10px;text-align:center;">
     {icono_html}<div style="font-size:26px;font-weight:bold;color:{PRIMARIO};line-height:1.3;">{e(titulo)}</div>{subtitulo_html}
@@ -187,7 +190,7 @@ def pagina(
   {cuerpo}
   <tr><td style="padding:30px 40px 0;"><div style="border-top:1px solid {BORDE};"></div></td></tr>
   <tr><td style="padding:16px 40px 24px;font-size:12px;color:{TEXTO_TENUE};text-align:center;line-height:1.5;">
-    {marca()}{pie_html}
+    {marca_html}{pie_html}
   </td></tr>
 </table>
 </td></tr></table>

@@ -47,6 +47,8 @@ dependencies = [
     "qrcode[pil]>=7.4",
     # LLM (Google Gemini)
     "google-genai>=1.0.0",
+    # Zonas horarias para zoneinfo (hora de Argentina en los mails): no dependen del tzdata del sistema operativo
+    "tzdata>=2024.1",
     "scalar-fastapi>=1.9.1,<2",
 ]
 

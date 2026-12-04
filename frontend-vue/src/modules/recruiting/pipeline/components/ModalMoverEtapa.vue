@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { ArrowRight, Check, FileText, Info, Paperclip, X } from '@lucide/vue'
+import { ArrowRight, Check, FileText, Info, Mail, Paperclip, TriangleAlert, X } from '@lucide/vue'
 import { computed, ref } from 'vue'
 
+import { bloqueAvisoLider } from '../avisoLider'
 import { destinosPermitidos, estiloEtapa, normalizarEtapaNombre, obtenerSiguienteEtapa, pideTransicionPretension } from '../etapas'
 import {
   ACEPTA_ADJUNTO,
@@ -11,14 +12,21 @@ import {
   tamanoAdjunto,
   validarPretension,
 } from '../movimientos'
-import type { CandidatoPipeline, DatosAvance } from '../types'
+import type { AvisoLider, CandidatoPipeline, DatosAvance } from '../types'
 import ModalPipeline from './ModalPipeline.vue'
 
 /**
  * «Mover Etapa» (embudo secuencial estricto): la siguiente etapa o un salto permitido, la pretensión salarial (solo de
  * Entrevista RRHH a Entrevista Líder Dicsys), una nota de hasta 50 caracteres y un archivo adjunto opcional.
  */
-const props = defineProps<{ candidato: CandidatoPipeline; guardando: boolean }>()
+const props = defineProps<{
+  candidato: CandidatoPipeline
+  guardando: boolean
+  /** Líder de la búsqueda y si se le avisará al elegir Entrevista Líder Dicsys (lo decide el backend). */
+  avisoLider?: AvisoLider | null
+  avisoLiderCargando?: boolean
+  avisoLiderError?: boolean
+}>()
 const emit = defineEmits<{ cerrar: []; confirmar: [datos: DatosAvance] }>()
 
 const destinos = destinosPermitidos(props.candidato.etapa_actual)
@@ -28,6 +36,9 @@ const pretensionTexto = ref('')
 const pretensionError = ref('')
 
 const etapaActual = computed(() => props.candidato.etapa_actual || 'Screening')
+const bloqueLider = computed(() =>
+  bloqueAvisoLider(nuevaEtapa.value, props.avisoLider, { cargando: !!props.avisoLiderCargando, error: !!props.avisoLiderError }),
+)
 const conPretension = computed(() => pideTransicionPretension(props.candidato.etapa_actual, nuevaEtapa.value))
 
 function escribirPretension(evento: Event): void {
@@ -110,6 +121,29 @@ function confirmar(): void {
           <option v-for="d in destinos" :key="d" :value="d">{{ d }}</option>
         </select>
       </div>
+    </div>
+
+    <!-- Aviso al líder (solo al elegir Entrevista Líder Dicsys): a quién se le manda el mail, o por qué no se manda -->
+    <div
+      v-if="bloqueLider"
+      class="rounded-xl border p-3.5 text-xs space-y-1.5"
+      :class="bloqueLider.tipo === 'advertencia' ? 'bg-amber-50 border-amber-200 text-amber-900' : 'bg-primary-50 border-primary-200 text-primary-800'"
+      :role="bloqueLider.tipo === 'advertencia' ? 'alert' : 'status'"
+      :data-testid="'aviso-lider-' + bloqueLider.tipo"
+    >
+      <template v-if="bloqueLider.tipo === 'envio'">
+        <p class="flex items-center gap-1.5">
+          <Mail class="w-3.5 h-3.5 flex-shrink-0 text-primary-600" />
+          <span><strong>Líder:</strong> <span data-testid="aviso-lider-nombre">{{ bloqueLider.lider }}</span></span>
+        </p>
+        <p class="pl-5"><strong>Email:</strong> <span data-testid="aviso-lider-email">{{ bloqueLider.email }}</span></p>
+        <p class="pl-5 text-primary-700">{{ bloqueLider.mensaje }}</p>
+      </template>
+      <p v-else-if="bloqueLider.tipo === 'advertencia'" class="flex items-start gap-1.5 font-medium">
+        <TriangleAlert class="w-3.5 h-3.5 flex-shrink-0 mt-px text-amber-600" />
+        <span data-testid="aviso-lider-mensaje">{{ bloqueLider.mensaje }}</span>
+      </p>
+      <p v-else class="text-dark-500">{{ bloqueLider.mensaje }}</p>
     </div>
 
     <!-- Pretensión salarial bruta (solo Entrevista RRHH -> Entrevista Líder Dicsys) -->

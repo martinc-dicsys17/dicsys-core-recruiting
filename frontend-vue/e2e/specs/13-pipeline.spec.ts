@@ -1,9 +1,11 @@
+import path from 'node:path'
+
 import type { Page } from '@playwright/test'
 
 import { ADMIN, ClienteApi } from '../api'
 import { personaEnIngreso } from '../incorporaciones'
 import { crearPdf } from '../archivos'
-import { estadoDe, expect, test } from '../fixtures'
+import { SALIDA, estadoDe, expect, test } from '../fixtures'
 
 /**
  * Pipeline (ítem «gestion_busquedas»). Criterio legacy (asignar_candidato_hub.html y pipeline.html): vista global con
@@ -34,6 +36,18 @@ let api: ClienteApi
 let busqueda: Creado
 let ganable: Creado
 const cands: Record<string, { id: string; nombre: string }> = {}
+// Aviso al líder: una búsqueda por caso, todas con el mismo candidato en Entrevista RRHH (el único paso posible es Líder).
+const LIDER_CON_EMAIL = 'tadeo'
+const SUFIJO_AVISO = Math.random().toString(36).slice(2, 8)
+const LIDER_SIN_EMAIL = `Lider Sin Email ${SUFIJO}`
+const LIDER_FUERA = `Lider Fuera Del Catalogo ${SUFIJO}`
+const busquedasLider: Record<'conEmail' | 'sinLider' | 'noEnCatalogo' | 'sinEmail' | 'ambiguo', string> = {
+  conEmail: '',
+  sinLider: '',
+  noEnCatalogo: '',
+  sinEmail: '',
+  ambiguo: '',
+}
 
 const etapa = (op: string, cand: string, cuerpo: Record<string, unknown>) =>
   api.put(`/recruiting/oportunidades/${op}/candidatos/${cand}/etapa`, cuerpo)
@@ -89,6 +103,34 @@ test.beforeAll(async () => {
   await etapa(busqueda.id, cands.descartado!.id, { etapa_actual: 'Screening', estado: 'En proceso' })
   const [motivo] = await api.get<{ motivo: string }[]>('/recruiting/motivos-descarte?etapa=Screening')
   await etapa(busqueda.id, cands.descartado!.id, { etapa_actual: 'Descartados', estado: 'Descartado', motivo_descarte: motivo!.motivo })
+
+  // Aviso al líder: líderes del catálogo (uno con email y uno sin) y una búsqueda por caso. El caso «ambiguo» no se puede sembrar: el ABM
+  // no deja cargar dos líderes con el mismo nombre; su regla de backend está en test_recruiting_aviso_lider_endpoint.py.
+  await api.post('/recruiting/parametros/lideres', { nombre: LIDER_CON_EMAIL, email: 'tadeo@example.com' })
+  await api.post('/recruiting/parametros/lideres', { nombre: LIDER_SIN_EMAIL })
+  await candidato('lider', 'Lider')
+  const casos = [
+    ['conEmail', LIDER_CON_EMAIL],
+    ['sinLider', null],
+    ['noEnCatalogo', LIDER_FUERA],
+    ['sinEmail', LIDER_SIN_EMAIL],
+  ] as const
+  for (const [clave, liderNombre] of casos) {
+    const creada = await api.post<Creado>('/recruiting/oportunidades', {
+      cliente: CLIENTE,
+      titulo: `Aviso Lider ${clave} ${SUFIJO_AVISO}`, // sin SUFIJO: la búsqueda de la vista global cuenta las filas que lo llevan
+      estado: 'Abierta',
+      seniority: 'Semi Senior',
+      modalidad: 'Hibrido',
+      vacantes: 1,
+      skills: [],
+      habilidades: [],
+      skills_deseadas: [],
+      ...(liderNombre ? { lider_nombre: liderNombre } : {}),
+    })
+    busquedasLider[clave] = creada.id
+    await etapa(creada.id, cands.lider!.id, { etapa_actual: 'Entrevista RRHH', estado: 'En proceso' })
+  }
 
   // Búsqueda que se gana: uno en Examen Médico (pasa a Ingreso), uno activo y uno descartado.
   await etapa(ganable.id, cands.examen!.id, { etapa_actual: 'Examen Médico Preocupacional', estado: 'En proceso' })
@@ -304,6 +346,66 @@ test.describe('Pipeline de una búsqueda', () => {
     const guardado = await filaEnBackend(busqueda.id, 'rrhh')
     expect(guardado.etapa_actual).toBe('Entrevista Líder Dicsys')
     expect(guardado.pretension_salarial_bruta_ars).toBe(1500000)
+  })
+
+  test.describe('aviso al líder al elegir Entrevista Líder Dicsys', () => {
+    const abrirMover = async (page: Page, id: string) => {
+      await abrirPipeline(page, id)
+      await fila(page, 'lider').getByTestId('mover-etapa').click()
+      const modal = page.getByTestId('modal-mover')
+      await expect(modal.getByTestId('nueva-etapa')).toHaveValue('Entrevista Líder Dicsys')
+      return modal
+    }
+
+    test('con líder y email: muestra su nombre, su email y que se le enviará un mail', async ({ page, monitor }) => {
+      const modal = await abrirMover(page, busquedasLider.conEmail)
+      const bloque = modal.getByTestId('aviso-lider-envio')
+      await expect(bloque).toBeVisible()
+      await expect(modal.getByTestId('aviso-lider-nombre')).toHaveText(LIDER_CON_EMAIL)
+      await expect(modal.getByTestId('aviso-lider-email')).toHaveText('tadeo@example.com')
+      await expect(bloque).toContainText('Se le enviará un email al líder avisándole que el candidato pasa a su entrevista.')
+      // El modal crece hacia abajo: el bloque, la pretensión y los botones entran sin cortes ni scroll
+      const panel = await modal.boundingBox()
+      expect(panel!.y).toBeGreaterThanOrEqual(0)
+      expect(panel!.y + panel!.height).toBeLessThanOrEqual(900)
+      await expect(modal.getByTestId('confirmar-avance')).toBeInViewport({ ratio: 1 })
+      await page.waitForTimeout(600) // que termine la animación de apertura: sin esto la captura sale translúcida
+      await page.screenshot({ path: path.join(SALIDA, 'capturas-aviso-lider', 'modal-con-lider-tadeo.png') })
+      await page.keyboard.press('Escape')
+      expect(monitor.mutacionesDe(/\/etapa$/)).toEqual([])
+    })
+
+    for (const [clave, texto] of [
+      ['sinLider', 'Esta búsqueda no tiene líder asignado. No se enviará email.'],
+      ['noEnCatalogo', `${LIDER_FUERA} no está en el catálogo de líderes. No se enviará email.`],
+      ['sinEmail', `${LIDER_SIN_EMAIL} no tiene email cargado. No se enviará email.`],
+      ['ambiguo', 'Hay más de un líder con ese nombre. No se enviará email.'],
+    ] as const) {
+      // El título no lleva el texto: incluye el SUFIJO, que cambia entre el proceso principal y el worker
+      test(`sin envío (${clave}): muestra la advertencia`, async ({ page }) => {
+        // «ambiguo» no se puede sembrar con la API: se simula la respuesta del endpoint (la pantalla solo muestra lo que dice)
+        if (clave === 'ambiguo') {
+          await page.route('**/aviso-lider', (ruta) =>
+            ruta.fulfill({ json: { estado: 'ambiguo', lider_nombre: 'Tadeo', lider_email: null } }),
+          )
+        }
+        const modal = await abrirMover(page, busquedasLider[clave === 'ambiguo' ? 'conEmail' : clave])
+        await expect(modal.getByTestId('aviso-lider-advertencia')).toBeVisible()
+        await expect(modal.getByTestId('aviso-lider-mensaje')).toHaveText(texto)
+        await expect(modal.getByTestId('aviso-lider-envio')).toHaveCount(0)
+        await page.waitForTimeout(600)
+        await page.screenshot({ path: path.join(SALIDA, 'capturas-aviso-lider', `modal-${clave}.png`) })
+      })
+    }
+
+    test('con otra etapa elegida el bloque no aparece', async ({ page }) => {
+      await abrirPipeline(page, busqueda.id)
+      await fila(page, 'avanza').getByTestId('mover-etapa').click()
+      const modal = page.getByTestId('modal-mover')
+      // La etapa que trae por defecto depende de en qué quedó «avanza» tras las pruebas anteriores: acá solo importa que no sea Líder
+      await expect(modal.getByTestId('nueva-etapa')).not.toHaveValue('Entrevista Líder Dicsys')
+      await expect(modal.locator('[data-testid^="aviso-lider-"]')).toHaveCount(0)
+    })
   })
 
   test('Mover Etapa con un archivo adjunto (un formato no admitido se descarta)', async ({ page }) => {

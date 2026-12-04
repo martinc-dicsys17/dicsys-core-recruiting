@@ -78,6 +78,13 @@ export interface BusquedaPipeline {
   externo_id: string | null
 }
 
+/** A quién se le avisa cuando un candidato pasa a Entrevista Líder Dicsys (`AvisoLiderResponse`). */
+export interface AvisoLider {
+  estado: 'con_email' | 'sin_lider' | 'no_en_catalogo' | 'sin_email' | 'ambiguo'
+  lider_nombre: string | null
+  lider_email: string | null
+}
+
 /** Candidato en el pipeline de la búsqueda (`CandidatoEnBusqueda`). */
 export interface CandidatoPipeline {
   id: string

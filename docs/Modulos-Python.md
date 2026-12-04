@@ -24,6 +24,7 @@
 | rapidocr, onnxruntime | OCR de las páginas escaneadas de un CV en PDF (modelo PP-OCRv6 descargado al construir la imagen; ver `docs/modulos/recruiting.md`) |
 | pyotp, qrcode[pil] | 2FA (TOTP) |
 | google-genai | LLM (Gemini) |
+| tzdata | Base de zonas horarias para `zoneinfo` (hora de Argentina en los mails); no depende del sistema operativo |
 
 Grupo `test`: pytest, pytest-cov y httpx2 (transporte del TestClient).
 
